@@ -39,7 +39,8 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         };
         constraints.push(Constraint::Length(h));
     }
-    let preview_open = app.ctl.preview.is_some();
+    // the inbox shows the detail beside its list instead
+    let preview_open = app.ctl.preview.is_some() && !app.inbox_open();
     if preview_open {
         // most of the screen: it's where you read what the agent said
         let h = (frame.area().height * 45 / 100).max(10);
@@ -1234,14 +1235,17 @@ fn help_lines() -> Vec<Line<'static>> {
             "inbox ↔ servers: every agent session, what needs you first",
         ),
         row("Enter", "jump to the session · on an ended one: resume it"),
-        row("p", "preview its conversation · again: its live screen"),
+        row(
+            "p",
+            "inbox: its screen ↔ conversation · servers: preview it",
+        ),
         row("y · n", "approve / reject what it's asking"),
         row(
             "r · 1–9",
             "reply · quick reply ([agents] quick); Enter sends",
         ),
         row("N", "new session here (Tab: in its own git worktree)"),
-        row("d", "set aside: parked until it does something new"),
+        row("d", "set aside: idle until it does something new"),
         row("X", "end it (twice; sends /exit) · on PARKED: all of them"),
         row(
             "L",

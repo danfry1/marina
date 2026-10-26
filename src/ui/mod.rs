@@ -7,6 +7,7 @@
 //! - `format` — small display helpers.
 
 mod agent_view;
+mod ansi;
 mod control;
 mod format;
 mod render;
@@ -40,4 +41,5 @@ pub use render::render;
 pub use state::{coalesce, App};
 
 pub(crate) use agent_view::first_sentence;
+pub(crate) use ansi::strip as strip_escapes;
 pub(crate) use format::{fmt_age, fmt_uptime, tildify, unix_now};

@@ -42,7 +42,6 @@ struct Step {
     after: u64,
     st: St,
     reply: Option<&'static str>,
-    tool: Option<&'static str>,
     shell: Option<&'static str>,
     pr: Option<&'static str>,
     git: Option<GitStatus>,
@@ -53,7 +52,6 @@ fn step(after: u64, st: St) -> Step {
         after,
         st,
         reply: None,
-        tool: None,
         shell: None,
         pr: None,
         git: None,
@@ -63,10 +61,6 @@ fn step(after: u64, st: St) -> Step {
 impl Step {
     fn says(mut self, r: &'static str) -> Self {
         self.reply = Some(r);
-        self
-    }
-    fn tool(mut self, t: &'static str) -> Self {
-        self.tool = Some(t);
         self
     }
     fn shell(mut self, s: &'static str) -> Self {
@@ -160,7 +154,8 @@ impl Sess {
     fn apply(&mut self, s: &Step, now: u64) {
         self.st = s.st;
         self.at = now;
-        self.tool = s.tool;
+        // a step moves it on: whatever it was asking to run is settled
+        self.tool = None;
         self.shell = s.shell;
         if let Some(r) = s.reply {
             self.reply = r.into();
@@ -209,23 +204,19 @@ fn git(changed: u32, untracked: u32, ins: u32, del: u32, ahead: u32) -> GitStatu
 fn scenario(now: u64) -> Vec<Sess> {
     let mut out = Vec::new();
 
-    // waiting on an approval
+    // ran on auto and finished: unread, its changes uncommitted
     let mut s = Sess::new("claude", "checkout", "Saved cards at checkout", now);
     s.branch = "saved-cards";
     s.prompt = "Add saved cards to checkout, behind the payments flag".into();
-    s.reply =
-        "The schema change is ready. I need to run the migration against the dev database.".into();
-    s.st = St::Blocked;
-    s.tool = Some("Bash: pnpm prisma migrate dev --name saved_cards");
+    s.reply = "Migration applied and the checkout tests pass (48). Ready for review.".into();
     s.at = now - 40;
-    s.git = git(6, 2, 214, 31, 0);
+    s.git = git(9, 3, 301, 40, 0);
     s.tokens = 92_000;
-    s.on_yes = vec![
-        step(0, St::Working).shell("pnpm prisma migrate dev"),
-        step(5, St::Working).shell("pnpm test checkout"),
-        step(6, St::Idle)
-            .says("Migration applied and the checkout tests pass (48). Ready for review.")
-            .git(git(9, 3, 301, 40, 0)),
+    s.on_reply = vec![
+        step(0, St::Working).shell("git commit"),
+        step(4, St::Idle)
+            .says("Committed as 3f9c2e1 on saved-cards. Want me to push it?")
+            .git(git(0, 0, 0, 0, 1)),
     ];
     out.push(s);
 
@@ -267,24 +258,19 @@ fn scenario(now: u64) -> Vec<Sess> {
     )];
     out.push(s);
 
-    // working, then stops to ask for approval
+    // working on auto, done in a while
     let mut s = Sess::new("opencode", "mobile", "Settings screen redesign", now);
     s.branch = "settings-v2";
     s.prompt = "Redesign the settings screen to match the new Figma".into();
     s.st = St::Working;
     s.git = git(4, 1, 140, 66, 0);
-    s.next = vec![step(17, St::Blocked)
-        .says("I'd like to replace the old settings screen entirely.")
-        .tool("Edit: src/screens/Settings.tsx")];
-    s.on_yes = vec![
-        step(0, St::Working),
-        step(6, St::Idle)
-            .says("The new settings screen is in, with dark mode. Screenshots are in the PR.")
-            .pr("https://github.com/acme/mobile/pull/88"),
-    ];
+    s.next = vec![step(17, St::Idle)
+        .says("The new settings screen is in, with dark mode. Screenshots are in the PR.")
+        .pr("https://github.com/acme/mobile/pull/88")];
     out.push(s);
 
-    // waiting, in a terminal marina can't type into
+    // the one gate left on — an apply to staging — waiting in a terminal
+    // marina can't type into
     let mut s = Sess::new("claude", "infra", "Staging database upgrade", now);
     s.host = HostKind::Ghostty;
     s.prompt = "Upgrade staging Postgres to 17".into();
@@ -599,25 +585,84 @@ pub fn screen(pid: u32) -> Option<Vec<String>> {
     screens().lock().ok()?.get(&pid).cloned()
 }
 
+/// Colours the made-up screens are drawn in, as the agents' own TUIs use.
+const ORANGE: &str = "\x1b[38;2;215;119;87m";
+const LILAC: &str = "\x1b[38;2;177;185;249m";
+const GREEN: &str = "\x1b[38;2;78;186;101m";
+const GREY: &str = "\x1b[38;2;153;153;153m";
+const BOLD: &str = "\x1b[1m";
+const OFF: &str = "\x1b[0m";
+
+/// The made-up session's screen, drawn like its agent's TUI (with SGR
+/// escapes, as `tmux capture-pane -e` gives them): what was asked, what it
+/// did, then a dialog, a spinner or the input box.
 fn screen_of(s: &Sess) -> Vec<String> {
-    let mut rows = vec![format!("> {}", s.prompt), String::new()];
+    let codex = s.agent == "codex";
+    let (you, bullet) = if codex { ("›", "•") } else { (">", "⏺") };
+    let rule = format!("{GREY}{}{OFF}", "─".repeat(64));
+    let mut rows = vec![
+        format!("{GREY}{you} {}{OFF}", s.prompt),
+        String::new(),
+        format!("{bullet} {}", first_step(s)),
+        String::new(),
+    ];
     match (s.st, s.shell, s.tool) {
         (St::Working, Some(cmd), _) => {
-            rows.push(format!("⏺ Bash({cmd})"));
-            rows.push("  ⎿  Running…".into());
-        }
-        (St::Working, None, _) => rows.push("✻ Thinking…".into()),
-        (St::Blocked, _, Some(tool)) => {
-            rows.push(format!("⏺ {}", s.reply));
+            rows.push(format!("{GREEN}{bullet}{OFF} {BOLD}Bash{OFF}({cmd})"));
+            rows.push(format!("  {GREY}⎿  Running…{OFF}"));
             rows.push(String::new());
-            rows.push(format!(" {tool}"));
-            rows.push(" Do you want to proceed?".into());
-            rows.push(" ❯ 1. Yes".into());
-            rows.push("   2. No, and tell the agent what to do differently".into());
+            rows.push(format!(
+                "{ORANGE}✻ Working…{OFF} {GREY}(esc to interrupt){OFF}"
+            ));
         }
-        _ => rows.push(format!("⏺ {}", s.reply)),
+        (St::Working, None, _) => {
+            rows.push(format!(
+                "{ORANGE}✻ Thinking…{OFF} {GREY}(esc to interrupt){OFF}"
+            ));
+        }
+        (St::Blocked, _, Some(tool)) => {
+            let (kind, what) = tool.split_once(": ").unwrap_or(("Tool", tool));
+            let kind = if kind == "Bash" { "Bash command" } else { kind };
+            if !s.reply.is_empty() {
+                rows.push(format!("{bullet} {}", s.reply));
+                rows.push(String::new());
+            }
+            rows.push(rule.replace("─", "╌").replace(GREY, LILAC));
+            rows.push(format!(" {LILAC}{BOLD}{kind}{OFF}"));
+            rows.push(String::new());
+            rows.push(format!("   {what}"));
+            rows.push(String::new());
+            rows.push(" Do you want to proceed?".into());
+            rows.push(format!(" {LILAC}❯ 1. Yes{OFF}"));
+            rows.push("   2. Yes, and don't ask again this session".into());
+            rows.push(format!(
+                "   3. No, and tell {} what to do differently",
+                s.agent
+            ));
+            rows.push(String::new());
+            rows.push(format!(" {GREY}Esc to cancel{OFF}"));
+            return rows;
+        }
+        _ => rows.push(format!("{bullet} {}", s.reply)),
     }
+    rows.push(String::new());
+    rows.push(rule.clone());
+    rows.push(format!("{you} "));
+    rows.push(rule);
+    rows.push(format!("  {GREY}? for shortcuts{OFF}"));
     rows
+}
+
+/// A line of work before the latest reply, so the screen reads like a
+/// session that has been going a while.
+fn first_step(s: &Sess) -> String {
+    match s.git.changed {
+        0 => format!("I'll start by reading how {} is laid out.", s.project),
+        n => format!(
+            "{BOLD}Update{OFF} {GREY}— {n} files changed in ~/dev/{}{OFF}",
+            s.project
+        ),
+    }
 }
 
 /// Which session a host target names (`demo:3.0`, or the directory).
@@ -723,19 +768,16 @@ mod tests {
     }
 
     #[test]
-    fn approving_plays_its_script() {
+    fn replying_plays_its_script() {
         let now = 1_000_000;
         let mut all = scenario(now);
         let s = &mut all[0];
-        let steps = std::mem::take(&mut s.on_yes);
+        let steps = std::mem::take(&mut s.on_reply);
         s.play(steps, now);
-        assert_eq!(
-            (s.st, s.shell),
-            (St::Working, Some("pnpm prisma migrate dev"))
-        );
+        assert_eq!((s.st, s.shell), (St::Working, Some("git commit")));
         s.advance(now + 5);
-        s.advance(now + 11);
         assert_eq!(s.st, St::Idle);
+        assert_eq!((s.git.changed, s.git.ahead), (0, Some(1)));
     }
 
     #[test]

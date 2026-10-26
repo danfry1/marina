@@ -12,33 +12,25 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
+use unicode_width::UnicodeWidthChar;
 
 use super::control::PreviewMode;
 use super::format::{fmt_age, tildify, unix_now};
 use super::state::{App, Entry};
 use crate::model::Agent;
 
-const KEY: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
 const DIM: Style = Style::new().fg(Color::DarkGray);
 
-/// The inbox section a row is shown under (see `App::section`): its live
-/// state shows in its dot and text even while the order is held.
-fn group_of(app: &App, a: &Agent, now: u64) -> &'static str {
-    match app.section(a, now) {
-        0 => "NEEDS YOU",
-        1 => "YOUR TURN",
-        2 => "WORKING",
-        _ => "PARKED",
-    }
-}
-
-/// The state dot: red needs you, cyan your turn, yellow working, grey parked.
+/// The state dot: red needs you, cyan done (hollow once read), yellow
+/// working, grey untouched for days or set aside.
 fn dot(app: &App, a: &Agent, now: u64) -> Span<'static> {
     let (c, color) = match app.inbox_urgency(a, now) {
         0 => ("●", Color::Red),
         1 => ("●", Color::Cyan),
         2 => ("◐", Color::Yellow),
-        _ => ("○", Color::DarkGray),
+        _ if a.is_stale(now) || app.is_aside(a) => ("○", Color::DarkGray),
+        // finished and read: still done, just not new
+        _ => ("○", Color::Cyan),
     };
     Span::styled(c, Style::new().fg(color).add_modifier(Modifier::BOLD))
 }
@@ -215,16 +207,33 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
     let selected = app.selected.clone();
     let hi = Style::new().bg(Color::Indexed(236));
     let mut rows: Vec<(Line<'static>, Option<Entry>)> = Vec::new();
-    let mut group = "";
-    // one session per line: ▌ ● label  text ……… age
+    // labels line up in one column, so the states and titles do too
+    let label_w = app
+        .display
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Agent(pid) => app.snapshot.agents.iter().find(|a| a.pid == *pid),
+            _ => None,
+        })
+        .map(|a| {
+            short_label(app, a).chars().count() + if app.tree_mates(a).is_empty() { 0 } else { 3 }
+        })
+        .max()
+        .unwrap_or(0)
+        .min(inner_w / 3);
+    // one session per line, like a terminal's agents panel:
+    // ▌ ● label      state      title ……… age
     let line = |sel: bool,
                 dot: Span<'static>,
                 label: String,
                 label_style: Style,
+                state: Span<'static>,
                 text: String,
                 text_style: Style,
                 age: String| {
-        let fixed = 4 + label.chars().count() + 2 + age.chars().count() + 1;
+        let label = format!("{:<label_w$}", clip(&label, label_w));
+        let state = Span::styled(format!("{:<11}", state.content), state.style);
+        let fixed = 4 + label.chars().count() + 2 + 11 + age.chars().count() + 1;
         // a space before the age, always
         let text = clip(&text, inner_w.saturating_sub(fixed + 1));
         let pad = inner_w.saturating_sub(fixed + text.chars().count());
@@ -235,6 +244,7 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
             Span::raw(" "),
             Span::styled(label, label_style),
             Span::raw("  "),
+            state,
             Span::styled(text, text_style),
             Span::raw(" ".repeat(pad)),
             Span::styled(age, DIM),
@@ -253,27 +263,6 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 let Some(a) = app.snapshot.agents.iter().find(|a| a.pid == *pid) else {
                     continue;
                 };
-                let g = group_of(app, a, now);
-                if g != group && g != "PARKED" {
-                    if !group.is_empty() {
-                        rows.push((Line::raw(""), None));
-                    }
-                    let n = entries
-                        .iter()
-                        .filter_map(|x| match x {
-                            Entry::Agent(p) => app.snapshot.agents.iter().find(|a| a.pid == *p),
-                            _ => None,
-                        })
-                        .filter(|x| group_of(app, x, now) == g)
-                        .count();
-                    let style = if g == "NEEDS YOU" {
-                        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
-                    } else {
-                        KEY
-                    };
-                    rows.push((Line::styled(format!(" {g} · {n}"), style), None));
-                    group = g;
-                }
                 let urgency = app.inbox_urgency(a, now);
                 let age = if a.is_working(now) {
                     "now".to_string()
@@ -288,19 +277,44 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 if !mates.is_empty() {
                     label.push_str(&format!(" ⇄{}", mates.len()));
                 }
-                let label_style = if urgency == 3 {
+                // looking at a finished session doesn't change how its row
+                // reads: done stays done, and only days untouched goes grey
+                let unread = app.is_unread(a, now);
+                // set aside (d) reads as idle too: you said it can wait
+                let stale = urgency == 3 && (a.is_stale(now) || app.is_aside(a));
+                let label_style = if stale {
                     Style::new().fg(Color::Gray)
                 } else {
                     Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)
                 };
                 let text_style = match urgency {
                     0 => Style::new().fg(Color::Red),
-                    1 if app.is_unread(a, now) => {
-                        Style::new().fg(Color::White).add_modifier(Modifier::BOLD)
-                    }
-                    1 => Style::new().fg(Color::White),
                     2 => Style::new().fg(Color::Yellow),
-                    _ => DIM,
+                    _ if stale => DIM,
+                    _ if unread => Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+                    _ => Style::new().fg(Color::White),
+                };
+                let state = match urgency {
+                    0 => Span::styled(
+                        "needs you",
+                        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+                    ),
+                    2 => Span::styled("working", Style::new().fg(Color::Yellow)),
+                    _ if stale => Span::styled("idle", DIM),
+                    _ if unread => Span::styled(
+                        "done",
+                        Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    ),
+                    _ => Span::styled("done", Style::new().fg(Color::Cyan)),
+                };
+                // what it's asking when it needs you; otherwise its title,
+                // which stays put while it works
+                let text = match urgency {
+                    0 => row_text(app, a, now),
+                    _ => a
+                        .title()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| row_text(app, a, now)),
                 };
                 let sel = selected.as_ref() == Some(e);
                 rows.push((
@@ -309,7 +323,8 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
                         dot(app, a, now),
                         label,
                         label_style,
-                        row_text(app, a, now),
+                        state,
+                        text,
                         text_style,
                         age,
                     ),
@@ -322,7 +337,7 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
                         .snapshot
                         .agents
                         .iter()
-                        .filter(|a| app.matches_agent(a) && app.section(a, now) == 3)
+                        .filter(|a| app.matches_agent(a) && app.inbox_urgency(a, now) >= 3)
                         .count();
                     ("PARKED", n, app.ctl.parked_open)
                 } else {
@@ -347,7 +362,6 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
                     Span::styled(format!("  {what}"), DIM),
                 ]);
                 rows.push((if sel { l.patch_style(hi) } else { l }, Some(e.clone())));
-                group = "PARKED";
             }
             Entry::Ended(id) => {
                 let Some(x) = app.snapshot.ended.iter().find(|x| &x.id == id) else {
@@ -376,6 +390,7 @@ pub(crate) fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
                         Span::styled("◌", DIM),
                         label,
                         Style::new().fg(Color::Gray),
+                        Span::styled("ended", DIM),
                         text,
                         DIM,
                         fmt_age(now.saturating_sub(x.at)),
@@ -465,13 +480,20 @@ pub(crate) fn render_detail(frame: &mut Frame, app: &mut App, area: Rect) {
         );
         return;
     };
-    let mode = app.ctl.preview.unwrap_or(PreviewMode::Reply);
-    let head = header_lines(app, a, inner_w);
+    let mode = app.detail_mode(a);
+    let head = header_lines(app, a, inner_w, mode);
+    let room = inner_h.saturating_sub(head.len());
     let body = match mode {
         PreviewMode::Reply => conversation_lines(a, inner_w),
-        PreviewMode::Screen => screen_lines(app, a),
+        PreviewMode::Screen => {
+            // a terminal's last row is at the bottom: so is the screen's,
+            // with its input box, however few rows it has
+            let rows = screen_lines(app, a, inner_w);
+            let mut pad = vec![Line::raw(""); room.saturating_sub(rows.len())];
+            pad.extend(rows);
+            pad
+        }
     };
-    let room = inner_h.saturating_sub(head.len());
     // the screen sticks to its bottom (the prompt); prose starts at the top
     let max = body.len().saturating_sub(room);
     let offset = app.ctl.detail_scroll.min(max);
@@ -545,18 +567,18 @@ fn render_ended(frame: &mut Frame, app: &mut App, area: Rect, e: &crate::transcr
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
         ));
     }
-    head.push(Line::from(vec![
-        Span::styled(" repo   ", KEY),
-        Span::raw(tildify(&e.cwd.display().to_string())),
-    ]));
+    let mut meta = format!(" {}", tildify(&e.cwd.display().to_string()));
     if let Some(pr) = &e.summary.pr_url {
-        head.push(Line::from(vec![
-            Span::styled(" pr     ", KEY),
-            Span::raw(pr.clone()),
-        ]));
+        let short = pr
+            .rsplit_once("/pull/")
+            .map(|(_, n)| format!("PR #{n}"))
+            .unwrap_or_else(|| pr.clone());
+        meta.push_str(&format!(" · {short}"));
     }
+    head.push(Line::styled(clip(&meta, w), DIM));
+    // no screen to read once it's exited: its last turn, from the transcript
     head.push(Line::styled(
-        format!(" {}", "─".repeat(w.saturating_sub(2))),
+        format!(" ─ its last turn {}", "─".repeat(w.saturating_sub(17))),
         DIM,
     ));
     let body = summary_lines(&e.summary, &e.agent, w, true);
@@ -577,7 +599,9 @@ fn render_ended(frame: &mut Frame, app: &mut App, area: Rect, e: &crate::transcr
 
 /// Who and where, then what's needed of you, what it did, and one line of
 /// context — always visible above the full conversation.
-fn header_lines(app: &App, a: &Agent, w: usize) -> Vec<Line<'static>> {
+/// Above the live screen, only what the screen can't say: where it runs,
+/// and the branch and changes; the conversation gets the summary too.
+fn header_lines(app: &App, a: &Agent, w: usize, mode: PreviewMode) -> Vec<Line<'static>> {
     let now = unix_now();
     let mut out = Vec::new();
     let urgency = app.inbox_urgency(a, now);
@@ -623,20 +647,23 @@ fn header_lines(app: &App, a: &Agent, w: usize) -> Vec<Line<'static>> {
         Span::styled(format!(" · {place}"), DIM),
         context,
     ]));
-    if let Some(t) = a.title() {
+    let full = mode == PreviewMode::Reply;
+    if let Some(t) = a.title().filter(|_| full) {
         out.push(Line::styled(
             format!(" {}", clip(t, w.saturating_sub(1))),
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
         ));
     }
     // why it's in this group, and how marina knows
-    out.push(Line::styled(
-        format!(
-            " why: {}",
-            clip(&app.inbox_reason(a, now), w.saturating_sub(7))
-        ),
-        DIM,
-    ));
+    if full {
+        out.push(Line::styled(
+            format!(
+                " why: {}",
+                clip(&app.inbox_reason(a, now), w.saturating_sub(7))
+            ),
+            DIM,
+        ));
+    }
     // say up front what marina can't do here, not after a keystroke fails
     let interactive = a.host.as_ref().is_some_and(|h| h.kind.interactive());
     if !interactive && urgency == 1 {
@@ -666,6 +693,7 @@ fn header_lines(app: &App, a: &Agent, w: usize) -> Vec<Line<'static>> {
         };
     let white = Style::new().fg(Color::White);
     match urgency {
+        _ if !full => {}
         0 => {
             let what = match a.pending_tool() {
                 Some(t) => format!("It wants to run {t}"),
@@ -701,7 +729,7 @@ fn header_lines(app: &App, a: &Agent, w: usize) -> Vec<Line<'static>> {
             }
         }
     }
-    if let Some(did) = s.and_then(|s| s.did()) {
+    if let Some(did) = s.and_then(|s| s.did()).filter(|_| full) {
         if Some(&did) != s.and_then(|s| s.ask()).as_ref() {
             section(
                 &mut out,
@@ -712,9 +740,11 @@ fn header_lines(app: &App, a: &Agent, w: usize) -> Vec<Line<'static>> {
             );
         }
     }
-    out.extend(subagent_lines(a, now, w));
+    if full {
+        out.extend(subagent_lines(a, now, w));
+        out.push(Line::raw(""));
+    }
     // context, in one line: where, branch and changes, PR, servers, mates
-    out.push(Line::raw(""));
     let mut meta: Vec<Span<'static>> = vec![Span::styled(
         format!(" {}", tildify(&a.cwd.display().to_string())),
         DIM,
@@ -769,8 +799,12 @@ fn header_lines(app: &App, a: &Agent, w: usize) -> Vec<Line<'static>> {
             DIM,
         ));
     }
+    let rule = if full { "conversation" } else { "its screen" };
     out.push(Line::styled(
-        format!(" ─ full conversation {}", "─".repeat(w.saturating_sub(22))),
+        format!(
+            " ─ {rule} {}",
+            "─".repeat(w.saturating_sub(rule.chars().count() + 4))
+        ),
         DIM,
     ));
     out
@@ -793,55 +827,76 @@ fn conversation_lines(a: &Agent, w: usize) -> Vec<Line<'static>> {
     summary_lines(s, &a.name, w, false)
 }
 
-/// You asked / Status / <agent> said, from a transcript summary.
+/// A transcript summary drawn the way the agent's own TUI shows a turn —
+/// what you asked after its prompt mark, its recap, its reply after its
+/// bullet — so it reads like the screen, not like a form.
 fn summary_lines(
     s: &crate::transcript::Summary,
     agent: &str,
     w: usize,
     with_recap: bool,
 ) -> Vec<Line<'static>> {
-    let mut out = Vec::new();
-    let section = |out: &mut Vec<Line<'static>>, title: &str| {
-        if !out.is_empty() {
-            out.push(Line::raw(""));
-        }
-        out.push(Line::styled(format!(" {title}"), KEY));
+    let (you, bullet) = match agent {
+        "codex" => ("›", "•"),
+        "opencode" => ("┃", " "),
+        _ => (">", "⏺"),
     };
+    let w = w.saturating_sub(3);
+    let mut out = Vec::new();
+    // first row after its mark, the rest under it, as the TUI wraps
+    let mark =
+        |out: &mut Vec<Line<'static>>, m: &str, style: Style, rows: Vec<Vec<Span<'static>>>| {
+            for (n, row) in rows.into_iter().enumerate() {
+                let lead = if n == 0 {
+                    format!(" {m} ")
+                } else {
+                    "   ".into()
+                };
+                let mut spans = vec![Span::styled(lead, style)];
+                spans.extend(row);
+                out.push(Line::from(spans));
+            }
+        };
+    let grey = Style::new().fg(Color::Gray);
     if let Some(p) = &s.last_prompt {
-        section(&mut out, "YOU ASKED");
-        for l in wrap(p, w.saturating_sub(3)).into_iter().take(6) {
-            out.push(Line::styled(
-                format!("   {l}"),
-                Style::new().fg(Color::Gray),
-            ));
-        }
+        let rows = wrap(p, w)
+            .into_iter()
+            .take(6)
+            .map(|l| vec![Span::styled(l, grey)])
+            .collect();
+        mark(&mut out, you, grey, rows);
+        out.push(Line::raw(""));
     }
-    if let Some(r) = s.recap.as_ref().filter(|_| with_recap) {
-        section(&mut out, "STATUS");
-        for l in wrap(&plain(r), w.saturating_sub(3)) {
-            out.push(Line::styled(
-                format!("   {l}"),
-                Style::new().add_modifier(Modifier::ITALIC),
-            ));
-        }
-    }
-    section(&mut out, &format!("{} SAID", agent.to_uppercase()));
     let reply = s.last_reply.as_deref().unwrap_or("(nothing yet)");
-    for l in wrap(reply, w.saturating_sub(3)) {
-        let mut spans = vec![Span::raw("   ")];
-        spans.extend(md_spans(&l));
-        out.push(Line::from(spans));
+    let rows = wrap(reply, w).iter().map(|l| md_spans(l)).collect();
+    mark(&mut out, bullet, Style::new().fg(Color::White), rows);
+    if let Some(r) = s.recap.as_ref().filter(|_| with_recap) {
+        out.push(Line::raw(""));
+        let italic = DIM.add_modifier(Modifier::ITALIC);
+        let rows = wrap(&format!("recap: {}", plain(r)), w)
+            .into_iter()
+            .map(|l| vec![Span::styled(l, italic)])
+            .collect();
+        mark(&mut out, "※", DIM, rows);
     }
     out
 }
 
-fn screen_lines(app: &App, a: &Agent) -> Vec<Line<'static>> {
+/// The session's screen as its terminal drew it, long rows wrapped to `w`.
+fn screen_lines(app: &App, a: &Agent, w: usize) -> Vec<Line<'static>> {
     let interactive = a.host.as_ref().is_some_and(|h| h.kind.interactive());
     if let Some(why) = app.screen_error(a.pid) {
         return vec![Line::styled(format!(" {why}"), DIM)];
     }
     match app.screen_of(a.pid) {
-        Some(rows) if !rows.is_empty() => rows.iter().map(|r| Line::raw(r.clone())).collect(),
+        Some(rows) if !rows.is_empty() => rows
+            .iter()
+            .flat_map(|r| fit(super::ansi::line(r), w.saturating_sub(1)))
+            .map(|mut l| {
+                l.spans.insert(0, Span::raw(" "));
+                l
+            })
+            .collect(),
         Some(_) => vec![Line::styled(" (the screen is empty)", DIM)],
         None if interactive => vec![Line::styled(" reading the screen…", DIM)],
         None => vec![Line::styled(
@@ -856,6 +911,67 @@ fn screen_lines(app: &App, a: &Agent) -> Vec<Line<'static>> {
             DIM,
         )],
     }
+}
+
+/// A screen row in rows of at most `w` columns, broken at its last space
+/// that fits. Rules and box edges (`────`) are cut, not wrapped.
+fn fit(line: Line<'static>, w: usize) -> Vec<Line<'static>> {
+    let mut cells: Vec<(char, Style)> = line
+        .spans
+        .iter()
+        .flat_map(|s| s.content.chars().map(move |c| (c, s.style)))
+        .collect();
+    while cells.last().is_some_and(|(c, _)| c.is_whitespace()) {
+        cells.pop();
+    }
+    let width = |c: char| c.width().unwrap_or(0);
+    let mut total: usize = cells.iter().map(|&(c, _)| width(c)).sum();
+    // right-aligned text (a status at the far edge) stays right-aligned in
+    // a narrower pane: drop the padding before it rather than wrap it
+    let lead = cells.iter().take_while(|(c, _)| *c == ' ').count();
+    if w > 0 && total > w && lead >= total - w {
+        cells.drain(..total - w);
+        total = w;
+    }
+    let drawing = |c: char| c.is_whitespace() || ('\u{2500}'..='\u{259f}').contains(&c);
+    if w == 0 || total <= w || cells.iter().all(|&(c, _)| drawing(c)) {
+        return vec![runs(&cells)];
+    }
+    let mut out = Vec::new();
+    let mut rest = &cells[..];
+    while !rest.is_empty() {
+        let (mut end, mut used) = (0, 0);
+        while end < rest.len() && used + width(rest[end].0) <= w {
+            used += width(rest[end].0);
+            end += 1;
+        }
+        if end < rest.len() {
+            if let Some(sp) = rest[..end].iter().rposition(|&(c, _)| c == ' ') {
+                if sp > 0 {
+                    end = sp;
+                }
+            }
+        }
+        let end = end.max(1);
+        out.push(runs(&rest[..end]));
+        rest = &rest[end..];
+        while rest.first().is_some_and(|&(c, _)| c == ' ') {
+            rest = &rest[1..];
+        }
+    }
+    out
+}
+
+/// Styled characters back into spans, one per run of a style.
+fn runs(cells: &[(char, Style)]) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for &(c, style) in cells {
+        match spans.last_mut() {
+            Some(s) if s.style == style => s.content.to_mut().push(c),
+            _ => spans.push(Span::styled(c.to_string(), style)),
+        }
+    }
+    Line::from(spans)
 }
 
 fn first_line(s: &str) -> String {
@@ -960,6 +1076,29 @@ mod tests {
         assert_eq!(w, vec!["one two", "three four", "five six", "", "seven"]);
         assert_eq!(wrap("", 20), Vec::<String>::new());
         assert_eq!(first_line("\n  **hello** `x`\nworld"), "hello x");
+    }
+
+    #[test]
+    fn long_screen_rows_wrap_and_rules_are_cut() {
+        let text = |l: &Line| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        };
+        let rows = fit(Line::raw("⏺ Migration applied and the tests pass   "), 16);
+        let rows: Vec<String> = rows.iter().map(text).collect();
+        assert_eq!(rows, vec!["⏺ Migration", "applied and the", "tests pass"]);
+        assert_eq!(fit(Line::raw("─".repeat(40)), 16).len(), 1);
+        let right = fit(Line::raw(format!("{}✔ Updated", " ".repeat(30))), 16);
+        assert_eq!(right.len(), 1);
+        assert_eq!(text(&right[0]), "       ✔ Updated");
+        let styled = fit(
+            super::super::ansi::line("\x1b[31mred red red\x1b[0m plain"),
+            8,
+        );
+        assert_eq!(styled[0].spans[0].style.fg, Some(Color::Red));
+        assert_eq!(text(&styled[2]), "plain");
     }
 
     #[test]

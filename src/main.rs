@@ -357,7 +357,7 @@ fn run(
                 let rows = if demo {
                     demo::screen(pid).ok_or_else(|| "no screen".to_string())
                 } else {
-                    hosts::read_screen_or_why(&host, ui::control_rows())
+                    hosts::read_screen_styled(&host, ui::control_rows())
                 };
                 let _ = ev.send(UiEvent::Screen {
                     pid,

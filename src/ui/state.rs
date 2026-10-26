@@ -845,11 +845,7 @@ impl App {
     /// row still exists, else the nearest neighbor (same list position), never
     /// a jump back to the top. Called by render before drawing.
     pub(crate) fn reconcile(&mut self) {
-        self.ctl.holding = self.ctl.inbox && self.browsing_inbox();
         self.display = self.compute_entries();
-        if self.ctl.inbox {
-            self.note_sections();
-        }
         let idx = self
             .selected
             .as_ref()
@@ -995,6 +991,10 @@ impl App {
         } else if self.ctl.preview.is_some() {
             self.ctl.preview = None;
             self.drop_screen();
+            self.dirty = true;
+        } else if self.ctl.inbox && self.ctl.inbox_conversation {
+            // back to the live screen
+            self.ctl.inbox_conversation = false;
             self.dirty = true;
         } else if self.inspect {
             self.inspect = false;

@@ -9,14 +9,12 @@ you, which have finished and are waiting on your answer, and which are still
 working — and lets you approve, reply, start, end and resume them from one place:
 
 ```
- NEEDS YOU · 1
-▌● api                approve: Bash: cargo publish                             now
- YOUR TURN · 2
- ● web                Want me to commit it all now? — Nothing is committed yet…  2h
- ● docs               Say "push" when you want them shipped.                     5h
- WORKING · 1
- ◐ marina ⇄1          $ cargo test                                               now
- ▸ PARKED · 9   finished, nothing asked · Enter shows · X ends them
+▌● api        needs you  approve: Bash: cargo publish                     now
+ ● docs       done       Quickstart rewrite                                5h
+ ◐ marina ⇄1  working    Agent inbox redesign                             now
+ ● web        done       Fix the flaky date tests                          2h
+ ○ search     idle       Try a vector index                                3d
+ ▸ ENDED · 2  Enter shows · Enter on one resumes it
 ```
 
 It also tracks the dev servers and processes behind them — resolved into names
@@ -122,25 +120,25 @@ marina                   # opens on the inbox when agents are running
   `*.marina-backup`), and `marina hooks --uninstall` takes ours out again.
   Without hooks, marina still infers it all (below).
 - **Inbox** — where marina opens when agents are running (`a` switches to
-  the servers view), organised by what each session needs from you:
-  *needs you* (an approval or a question is up), *your turn* (it finished
-  and asks you something — "Want me to commit it all now?"), *working*,
-  and, folded away, *parked* (finished, nothing asked) and *ended*
-  (exited lately; Enter resumes one). One line per session says what it
-  wants, from Claude's own "Next…" recap or the question its reply ends
-  with. Sessions with something new are bold until you look; the order
-  only changes when a session finishes, and holds still while you browse.
+  the servers view): every session, one line each, in a steady order (by
+  directory, then oldest first) like a terminal's agents panel, so a row
+  only moves when a session starts or exits. Its state is in the row:
+  *needs you* (an approval or a question is up — the line says what),
+  *done* (it finished; bold until you look), *working*, or *idle*
+  (untouched for days, or set aside with `d`). Sessions that exited
+  lately fold away under *ended*; Enter resumes one.
   The detail says *why* each session is where it is ("its last reply asks
   you something", "inferred: a tool call is pending and nothing is
   running", "it reported this itself"), and says up front when a session
-  sits in a terminal marina can't type into. `d` sets a session aside —
-  parked until it does something new — and `X` on the *parked* fold ends
-  every parked session marina can type into at once (after a second press).
-  The detail beside it leads with *your turn* and *what it did*, then one
-  line of context (directory, branch and changes, PR, servers, shared
-  tree, context size) and the full conversation (`[` `]` to scroll); `p`
-  switches it to the session's live screen (herdr, tmux, Zellij, iTerm2,
-  WezTerm and kitty).
+  sits in a terminal marina can't type into. `d` sets a session aside
+  until it does something new.
+  The detail beside it shows the session's live screen, in its own
+  colours where the terminal gives them (herdr, tmux, WezTerm and kitty;
+  Zellij and iTerm2 in plain text), under one line of context (directory, branch and
+  changes, PR, servers, shared tree, context size). `p` switches it to the
+  conversation: *your turn*, *what it did*, then what you asked and the
+  agent's reply (`[` `]` to scroll). Sessions marina can't read show the
+  conversation.
 - **Subagents** — the subagents a session starts (Claude Code's Agent
   tool, Codex's spawned threads) are listed under it, not as sessions of
   their own: the detail shows each one running with what it's on, and the
@@ -305,8 +303,8 @@ No flags or config needed — it auto-discovers your running dev servers. Press
 | `p` | preview an agent: last prompt, recap and reply · again: its live screen |
 | `y` · `n` · `r` | approve · reject · reply to the selected agent (herdr / tmux panes) |
 | `1`–`9` | quick reply: opens the reply box with a canned reply (Enter sends) |
-| `N` · `X` | start a session here (Tab: own git worktree) · end the selected one (twice; on *parked*: all of them) |
-| `d` | set a session aside: parked until it does something new (again: bring it back) |
+| `N` · `X` | start a session here (Tab: own git worktree) · end the selected one (twice) |
+| `d` | set a session aside until it does something new (again: bring it back) |
 | `v` | group by project ↔ by agent session / launcher (lists agent sessions) |
 | `i` | inspect the selection (command, ports, cwd, launcher, pids) |
 | `/` | filter (project / command / port / cwd / branch / launcher — `/claude`, `/ended`) |
@@ -499,7 +497,7 @@ marina is deliberately boring on this front:
   = false` turns this off. The live screen of a herdr, tmux, Zellij, iTerm2, WezTerm or kitty
   session is read (`herdr agent read`, `tmux capture-pane`,
   `zellij action dump-screen`, iTerm2's scripting, `wezterm cli get-text`,
-  `kitten @ get-text`) while its preview is open, when you answer it, and —
+  `kitten @ get-text`) while the inbox or its preview is open, when you answer it, and —
   except iTerm2, which is never scripted in the background, so macOS asks
   for the automation permission only after a keystroke — to confirm an
   inferred dialog. Which Zellij pane or kitty window a session is in comes

@@ -21,10 +21,6 @@ use crate::model::Agent;
 /// A session's question stays *your turn* this long; after, it's parked.
 const YOUR_TURN_FOR: u64 = 3 * 86_400;
 
-/// The inbox keeps its order this long after a keypress, so rows don't
-/// move under the cursor while you browse.
-pub(crate) const INBOX_HOLD: Duration = Duration::from_secs(8);
-
 /// How often an open preview re-reads the session's screen.
 pub(crate) const SCREEN_EVERY: Duration = Duration::from_millis(1500);
 /// Screen rows fetched for the preview.
@@ -42,7 +38,10 @@ pub(crate) enum PreviewMode {
 pub(crate) struct Screen {
     pub pid: u32,
     pub at: Instant,
+    /// Its text, for reading what it shows.
     pub rows: Vec<String>,
+    /// The same rows with the escapes they were drawn with, for showing.
+    pub styled: Vec<String>,
     /// Why it couldn't be read (then `rows` is empty).
     pub error: Option<String>,
 }
@@ -50,6 +49,9 @@ pub(crate) struct Screen {
 #[derive(Default)]
 pub(crate) struct Control {
     pub preview: Option<PreviewMode>,
+    /// The inbox detail shows the conversation (`p`) instead of the live
+    /// screen, which it shows wherever marina can read one.
+    pub inbox_conversation: bool,
     pub screen: Option<Screen>,
     /// A screen read is in flight (guards double fetches).
     pub screen_pending: bool,
@@ -90,13 +92,6 @@ pub(crate) struct Control {
     /// The inbox's parked / ended groups are unfolded.
     pub parked_open: bool,
     pub ended_open: bool,
-    /// The inbox section (0 needs you … 3 parked) each session was last
-    /// shown in: while you browse, a row keeps its section as well as its
-    /// place, so headers stay contiguous. Updated in `App::reconcile`.
-    pub sections: HashMap<u32, u8>,
-    /// The inbox order is held this frame — decided once per `reconcile`,
-    /// so the order and the sections drawn agree.
-    pub holding: bool,
 }
 
 /// `N`: where and with what to start a session.
@@ -219,19 +214,17 @@ impl App {
     pub fn toggle_preview(&mut self) {
         let a = self.selected_agent();
         if self.ctl.inbox {
-            // the inbox always shows the detail: p flips conversation/screen
+            // the inbox always shows the detail: the live screen where there
+            // is one, and p flips to the conversation and back
             let screen = a.is_some_and(|a| a.host.as_ref().is_some_and(|h| h.kind.interactive()));
-            self.ctl.preview = match self.ctl.preview {
-                Some(PreviewMode::Screen) => None,
-                _ if screen => Some(PreviewMode::Screen),
-                _ => {
-                    self.set_status(format!(
-                        "marina can show the screen of {} sessions only",
-                        crate::hosts::TYPABLE
-                    ));
-                    None
-                }
-            };
+            if screen {
+                self.ctl.inbox_conversation = !self.ctl.inbox_conversation;
+            } else {
+                self.set_status(format!(
+                    "marina can show the screen of {} sessions only",
+                    crate::hosts::TYPABLE
+                ));
+            }
             self.ctl.detail_scroll = 0;
             self.dirty = true;
             return;
@@ -248,11 +241,28 @@ impl App {
         self.dirty = true;
     }
 
+    /// What the detail shows for `a`: in the inbox, its live screen unless
+    /// `p` asked for the conversation or there's no screen to read; under
+    /// the project view, what the preview pane was opened on.
+    pub(crate) fn detail_mode(&self, a: &Agent) -> PreviewMode {
+        let screen = a.host.as_ref().is_some_and(|h| h.kind.interactive());
+        if !self.ctl.inbox {
+            return self.ctl.preview.unwrap_or(PreviewMode::Reply);
+        }
+        if screen && !self.ctl.inbox_conversation {
+            PreviewMode::Screen
+        } else {
+            PreviewMode::Reply
+        }
+    }
+
     /// The selected agent's host, when the open preview wants a fresh screen
     /// of it and none is being read. The caller reads it off-thread and hands
     /// the rows to `screen_ready`.
     pub fn screen_due(&mut self) -> Option<(u32, u64, HostInfo)> {
-        if self.ctl.preview.is_none() || self.ctl.screen_pending {
+        // the inbox always shows a detail, and reads the screen for y/n
+        // even while it shows the conversation
+        if !(self.ctl.inbox || self.ctl.preview.is_some()) || self.ctl.screen_pending {
             return None;
         }
         let a = self.selected_agent()?;
@@ -275,14 +285,15 @@ impl App {
         if generation != self.ctl.screen_gen {
             return; // read before marina last sent something: stale
         }
-        let (rows, error) = match rows {
+        let (styled, error) = match rows {
             Ok(rows) => (rows, None),
             Err(why) => (Vec::new(), Some(why)),
         };
         self.ctl.screen = Some(Screen {
             pid,
             at: Instant::now(),
-            rows,
+            rows: styled.iter().map(|r| super::ansi::strip(r)).collect(),
+            styled,
             error,
         });
         self.dirty = true;
@@ -297,13 +308,14 @@ impl App {
             .and_then(|s| s.error.as_deref())
     }
 
-    /// The fetched screen of agent `pid`, if it's the current one.
+    /// The fetched screen of agent `pid`, if it's the current one, with
+    /// its escapes.
     pub(crate) fn screen_of(&self, pid: u32) -> Option<&[String]> {
         self.ctl
             .screen
             .as_ref()
             .filter(|s| s.pid == pid)
-            .map(|s| s.rows.as_slice())
+            .map(|s| s.styled.as_slice())
     }
 
     /// Forget the fetched screen (after sending, or when it's no longer
@@ -347,8 +359,6 @@ impl App {
             Some(Entry::Fold(_)) => self.ctl.ended_open = !self.ctl.ended_open,
             _ => return false,
         }
-        // let the list reflow now, not after the browsing hold
-        self.last_input = Instant::now() - INBOX_HOLD;
         self.dirty = true;
         true
     }
@@ -508,7 +518,7 @@ impl App {
             let at = a.summary.as_ref().and_then(|s| s.updated).unwrap_or(now);
             self.ctl.aside.mark(&id, at);
             self.set_status(format!(
-                "{label} set aside: parked until it does something new · d on it brings it back"
+                "{label} set aside: idle until it does something new · d on it brings it back"
             ));
         }
         let live: Vec<String> = self
@@ -519,8 +529,6 @@ impl App {
             .collect();
         let live: Vec<&str> = live.iter().map(String::as_str).collect();
         self.ctl.aside.save(&live);
-        // the row moves now, not after the browsing hold
-        self.last_input = Instant::now() - INBOX_HOLD;
         self.dirty = true;
     }
 
@@ -1145,11 +1153,6 @@ impl App {
     /// `a`: the inbox — every session, what wants you first.
     pub fn toggle_inbox(&mut self) {
         self.ctl.inbox = !self.ctl.inbox;
-        // a fresh view: nothing held over from the other one, or from the
-        // inbox's last visit
-        self.ctl.sections.clear();
-        self.ctl.holding = false;
-        self.last_input = Instant::now() - INBOX_HOLD;
         self.set_status(if self.ctl.inbox {
             "inbox: what needs you first · a to go back"
         } else {
@@ -1193,35 +1196,22 @@ impl App {
         self.ctl.inbox
     }
 
-    /// Agents in inbox order: waiting on you, finished, working, idle,
-    /// stale; most recently active first within each.
-    pub(crate) fn inbox_entries(&self, now: u64) -> Vec<Entry> {
+    /// Agents in a steady order, like a terminal's agents panel: by
+    /// directory, then oldest first, so a row only moves when a session
+    /// starts or exits. State shows in each row, not in where it sits.
+    /// Ended sessions fold away at the bottom.
+    pub(crate) fn inbox_entries(&self, _now: u64) -> Vec<Entry> {
         let mut agents: Vec<&Agent> = self
             .snapshot
             .agents
             .iter()
             .filter(|a| self.matches_agent(a))
             .collect();
-        agents.sort_by_key(|a| {
-            (
-                self.inbox_urgency(a, now),
-                std::cmp::Reverse(a.settled_at()),
-            )
-        });
-        // a filter shows everything it matches; otherwise parked and ended
-        // sessions fold away behind one row each
+        agents
+            .sort_by_cached_key(|a| (a.cwd.to_string_lossy().to_lowercase(), a.start_time, a.pid));
         let q = self.filter.to_lowercase();
         let searching = !q.is_empty();
-        let (active, parked): (Vec<&Agent>, Vec<&Agent>) = agents
-            .into_iter()
-            .partition(|a| self.inbox_urgency(a, now) < 3);
-        let mut out: Vec<Entry> = active.iter().map(|a| Entry::Agent(a.pid)).collect();
-        if !parked.is_empty() {
-            out.push(Entry::Fold(0));
-            if self.ctl.parked_open || searching {
-                out.extend(parked.iter().map(|a| Entry::Agent(a.pid)));
-            }
-        }
+        let mut out: Vec<Entry> = agents.iter().map(|a| Entry::Agent(a.pid)).collect();
         let ended: Vec<Entry> = self
             .snapshot
             .ended
@@ -1242,86 +1232,7 @@ impl App {
                 out.extend(ended);
             }
         }
-        // while you're moving through it, hold the order still: rows that
-        // are still there keep their place (and section), new ones go at
-        // the end of their own section
-        if self.ctl.holding {
-            let mut held: Vec<Entry> = self
-                .display
-                .iter()
-                .filter(|e| out.contains(e))
-                .cloned()
-                .collect();
-            for e in out.into_iter().filter(|e| !self.display.contains(e)) {
-                let r = self.rank(&e, now);
-                let at = held
-                    .iter()
-                    .rposition(|h| self.rank(h, now) <= r)
-                    .map_or(0, |i| i + 1);
-                held.insert(at, e);
-            }
-            // held parked rows stay under their fold, even with none parked now
-            let parked = |e: &Entry| e != &Entry::Fold(0) && self.rank(e, now) == 3;
-            if !held.contains(&Entry::Fold(0)) {
-                if let Some(i) = held.iter().position(parked) {
-                    held.insert(i, Entry::Fold(0));
-                }
-            }
-            return held;
-        }
         out
-    }
-
-    /// The inbox order is to be held: a key was pressed in the last
-    /// `INBOX_HOLD`, over a list of inbox rows. Read once per frame, into
-    /// `Control::holding`.
-    pub(crate) fn browsing_inbox(&self) -> bool {
-        self.last_input.elapsed() < INBOX_HOLD
-            && !self.display.is_empty()
-            && self
-                .display
-                .iter()
-                .all(|e| matches!(e, Entry::Agent(_) | Entry::Ended(_) | Entry::Fold(_)))
-    }
-
-    /// The section `a` is shown under: where it was while the order is
-    /// held, else where it is now (its urgency, parked and stale as one).
-    pub(crate) fn section(&self, a: &Agent, now: u64) -> u8 {
-        let held = self.ctl.holding.then(|| self.ctl.sections.get(&a.pid));
-        match held.flatten() {
-            Some(&s) => s,
-            None => self.inbox_urgency(a, now).min(3),
-        }
-    }
-
-    /// Where a row sorts in the inbox: its section, the parked fold with
-    /// (before) the parked rows, ended sessions last.
-    fn rank(&self, e: &Entry, now: u64) -> u8 {
-        match e {
-            Entry::Agent(pid) => self
-                .snapshot
-                .agents
-                .iter()
-                .find(|a| a.pid == *pid)
-                .map_or(3, |a| self.section(a, now)),
-            Entry::Fold(0) => 3,
-            _ => 4,
-        }
-    }
-
-    /// Remember the section each shown session is in, for the hold.
-    pub(crate) fn note_sections(&mut self) {
-        let now = unix_now();
-        let sections: HashMap<u32, u8> = self
-            .display
-            .iter()
-            .filter_map(|e| match e {
-                Entry::Agent(pid) => self.snapshot.agents.iter().find(|a| a.pid == *pid),
-                _ => None,
-            })
-            .map(|a| (a.pid, self.section(a, now)))
-            .collect();
-        self.ctl.sections = sections;
     }
 }
 
@@ -1457,146 +1368,58 @@ mod tests {
     }
 
     #[test]
-    fn the_inbox_orders_by_finished_turns_and_holds_still_while_browsing() {
+    fn the_agents_list_keeps_its_order_whatever_they_do() {
         let mut app = App::new();
-        let make = |seq: u64, b_working: bool| {
+        let make = |seq: u64, b_working: bool, c: bool| {
             let mut s = Snapshot::sample();
             s.seq = seq;
             let mut a = Agent::sample(1, "aaaa1111", "a");
             let mut b = Agent::sample(2, "bbbb2222", "b");
-            for (x, ended) in [(&mut a, 500), (&mut b, 100)] {
+            a.cwd = "/dev/web".into();
+            b.cwd = "/dev/api".into();
+            for x in [&mut a, &mut b] {
                 x.summary = Some(crate::transcript::Summary {
-                    turn_ended: Some(ended),
-                    updated: Some(ended),
+                    turn_ended: Some(500),
+                    updated: Some(500),
                     recap: Some("Done. Next: say go.".into()),
                     ..Default::default()
                 });
+                x.children.retain(|c| !c.shell);
             }
-            a.children.retain(|c| !c.shell);
-            if !b_working {
-                b.children.retain(|c| !c.shell);
+            if b_working {
+                b = Agent::sample(2, "bbbb2222", "b");
+                b.cwd = "/dev/api".into();
             }
             s.agents = vec![a, b];
-            Arc::new(s)
-        };
-        app.apply(make(1, false));
-        app.ctl.seen.mark("aaaa1111", 500);
-        app.ctl.seen.mark("bbbb2222", 100);
-        app.toggle_inbox();
-        app.last_input = Instant::now() - INBOX_HOLD * 2;
-        let order = app.inbox_entries(10_000);
-        assert_eq!(
-            order[..2],
-            [Entry::Agent(1), Entry::Agent(2)],
-            "newest finished turn first"
-        );
-        // b starts working: still after a (working follows your turn)
-        app.apply(make(2, true));
-        assert_eq!(
-            app.inbox_entries(10_000)[..2],
-            [Entry::Agent(1), Entry::Agent(2)]
-        );
-        // while browsing, even a real reorder waits
-        app.display = vec![Entry::Agent(2), Entry::Agent(1)];
-        app.last_input = Instant::now();
-        app.ctl.holding = app.browsing_inbox();
-        assert_eq!(
-            app.inbox_entries(10_000)[..2],
-            [Entry::Agent(2), Entry::Agent(1)]
-        );
-    }
-
-    #[test]
-    fn while_browsing_rows_keep_their_section_and_new_ones_join_theirs() {
-        let mut app = App::new();
-        let now = unix_now();
-        let make = move |seq: u64, c_working: bool, d: bool| {
-            let mut s = Snapshot::sample();
-            s.seq = seq;
-            let finished = |pid: u32, id: &str, at: u64| {
-                let mut a = Agent::sample(pid, id, id);
-                a.children.retain(|c| !c.shell);
-                a.summary = Some(crate::transcript::Summary {
-                    turn_ended: Some(at),
-                    updated: Some(at),
-                    recap: Some("Done. Next: say go.".into()),
-                    ..Default::default()
-                });
-                a
-            };
-            let mut c = finished(3, "cccc3333", now - 60);
-            if c_working {
-                c = Agent::sample(3, "cccc3333", "cccc3333");
-            }
-            s.agents = vec![
-                finished(1, "aaaa1111", now - 600),
-                finished(2, "bbbb2222", now - 900),
-                c,
-            ];
-            if d {
-                let mut d = finished(4, "dddd4444", now - 1200);
-                d.waiting = true;
-                s.agents.push(d);
+            if c {
+                let mut c = Agent::sample(3, "cccc3333", "c");
+                c.cwd = "/dev/api".into();
+                c.start_time = u64::MAX;
+                c.waiting = true;
+                s.agents.push(c);
             }
             Arc::new(s)
         };
-        app.apply(make(1, true, false));
+        app.apply(make(1, false, false));
         app.toggle_inbox();
-        app.last_input = Instant::now() - INBOX_HOLD * 2;
-        app.reconcile();
         let agents = |app: &App| -> Vec<Entry> {
-            app.display
-                .iter()
+            app.inbox_entries(10_000)
+                .into_iter()
                 .filter(|e| matches!(e, Entry::Agent(_)))
-                .cloned()
                 .collect()
         };
         assert_eq!(
             agents(&app),
-            [Entry::Agent(1), Entry::Agent(2), Entry::Agent(3)]
+            [Entry::Agent(2), Entry::Agent(1)],
+            "by directory"
         );
-
-        // browsing: c finishes (it would sort first), d starts waiting on you
-        app.last_input = Instant::now();
-        app.apply(make(2, false, true));
-        app.reconcile();
+        // working, read, waiting on you: nothing moves; a new one joins its directory
+        app.apply(make(2, true, true));
+        app.ctl.seen.mark("aaaa1111", 500);
         assert_eq!(
             agents(&app),
-            [
-                Entry::Agent(4),
-                Entry::Agent(1),
-                Entry::Agent(2),
-                Entry::Agent(3)
-            ],
-            "c keeps its place; d goes into needs-you, not to the bottom"
+            [Entry::Agent(2), Entry::Agent(3), Entry::Agent(1)]
         );
-        let c = app.snapshot.agents.iter().find(|a| a.pid == 3).unwrap();
-        assert_eq!(app.section(c, unix_now()), 2, "still shown under working");
-
-        // the hold over, everything is where it belongs
-        app.last_input = Instant::now() - INBOX_HOLD * 2;
-        app.reconcile();
-        assert_eq!(
-            agents(&app),
-            [
-                Entry::Agent(4),
-                Entry::Agent(3),
-                Entry::Agent(1),
-                Entry::Agent(2)
-            ]
-        );
-
-        // leaving and coming back holds nothing over from before, even
-        // straight after a key press
-        app.last_input = Instant::now();
-        app.reconcile();
-        assert!(!app.ctl.sections.is_empty());
-        app.toggle_inbox();
-        app.select_next();
-        app.toggle_inbox();
-        app.reconcile();
-        assert!(!app.ctl.holding);
-        assert_eq!(agents(&app)[0], Entry::Agent(4));
     }
 
     #[test]

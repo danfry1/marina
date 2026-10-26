@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>marina: one inbox for your coding agents</title>
+<meta name="description" content="marina is a terminal inbox for Claude Code, Codex and opencode sessions. It shows which ones finished and what they did, lets you reply from one place, and tracks the dev servers they start.">
+<meta name="theme-color" content="#08111c">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://marina.danfry.dev/">
+<meta property="og:title" content="marina: one inbox for your coding agents">
+<meta property="og:description" content="Which agents finished, what they did, which are still working. Reply and resume from one terminal, and see the dev servers they left running.">
+<meta property="og:image" content="https://marina.danfry.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://marina.danfry.dev/og.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,400..800,0..100&family=Geist:wght@400..700&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --deep: #08111c;
+    --hull: #0e1a28;
+    --swell: #142335;
+    --rule: #20344b;
+    --foam: #e9f0f7;
+    --foam-2: #9aaec3;
+    --foam-3: #62788f;
+    --cyan: #3fe0f0;
+    --red: #ff5c7a;
+    --amber: #f2cf5b;
+    --slate: #4b5d72;
+    --lamp: #ffe7a3;
+    --display: "Fraunces", Georgia, serif;
+    --body: "Geist", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+    --measure: 34rem;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  html, body { overflow-x: hidden; overflow-x: clip; }
+  body {
+    margin: 0;
+    background: var(--deep);
+    color: var(--foam);
+    font: 400 1.0625rem/1.6 var(--body);
+  }
+  a { color: var(--cyan); text-underline-offset: 0.2em; }
+  a:hover { color: var(--foam); }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 4px; }
+  img { max-width: 100%; display: block; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wrap { width: min(72rem, 100% - 2rem); margin-inline: auto; }
+
+  /* Top bar */
+  .top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding-block: 1.25rem; }
+  .brand { display: flex; align-items: center; gap: 0.6rem; color: var(--foam); text-decoration: none;
+    font: 650 1.3rem/1 var(--display); font-variation-settings: "opsz" 40, "SOFT" 60; letter-spacing: -0.01em; }
+  .brand img { width: 2rem; height: 2rem; }
+  .top nav { display: flex; gap: 1.5rem; font-size: 0.95rem; }
+  .top nav a { color: var(--foam-2); text-decoration: none; }
+  .top nav a:hover { color: var(--foam); }
+
+  /* Hero, under the harbour light: its beam sweeps across the water */
+  .hero { position: relative; padding-block: 3.5rem 0; }
+  .hero > * { position: relative; z-index: 1; }
+  .light { position: absolute !important; z-index: 0 !important; right: -8rem; top: -7rem; width: 56rem; height: 56rem; pointer-events: none; }
+  .light::before {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(from 0deg, transparent 0 62%, rgba(255,231,163,.0) 64%, rgba(255,231,163,.13) 70%, rgba(255,231,163,.0) 76%, transparent 78%);
+    -webkit-mask: radial-gradient(circle, #000 0 30%, transparent 70%); mask: radial-gradient(circle, #000 0 30%, transparent 70%);
+    animation: sweep 14s linear infinite;
+  }
+  .light::after {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px; border-radius: 50%;
+    background: var(--lamp); box-shadow: 0 0 18px 6px rgba(255,231,163,.5), 0 0 60px 20px rgba(255,231,163,.15);
+    animation: lamp 14s linear infinite;
+  }
+  @keyframes sweep { to { transform: rotate(1turn); } }
+  @keyframes lamp { 0%, 100% { opacity: .55; } 66%, 74% { opacity: 1; } }
+  .kicker { margin: 0 0 1.1rem; font: 500 0.82rem/1 var(--mono); color: var(--foam-2); letter-spacing: .02em; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+  .kicker span { display: inline-flex; align-items: center; gap: 0.45rem; }
+  .kicker i { width: 0.5rem; height: 0.5rem; border-radius: 50%; display: inline-block; }
+  h1 {
+    margin: 0;
+    font: 600 clamp(2.9rem, 8.2vw, 6.6rem)/0.94 var(--display);
+    font-variation-settings: "opsz" 144, "SOFT" 40;
+    letter-spacing: -0.025em;
+    max-width: 12ch;
+  }
+  h1 em { font-style: italic; font-weight: 500; color: var(--cyan); font-variation-settings: "opsz" 144, "SOFT" 100; }
+  .lede { margin: 2rem 0 0; max-width: 36rem; font-size: 1.2rem; color: var(--foam-2); }
+  .lede b { color: var(--foam); font-weight: 600; }
+
+  /* Install: one widget, with every panel in the same footprint so
+     switching tabs or copying never moves anything */
+  .installer { margin-top: 2rem; max-width: 40rem; scroll-margin-top: 2rem; }
+  .tabs { display: flex; gap: 0.25rem; margin: 0 0 0.6rem -0.7rem; overflow-x: auto; scrollbar-width: none; }
+  .tabs button {
+    flex: none; position: relative; cursor: pointer;
+    font: 600 0.92rem/1 var(--body); color: var(--foam-2);
+    background: transparent; border: 0; border-radius: 6px; padding: 0.55rem 0.7rem;
+  }
+  .tabs button:hover { color: var(--foam); background: rgba(255,255,255,.04); }
+  .tabs button[aria-selected="true"] { color: var(--foam); }
+  .tabs button[aria-selected="true"]::after {
+    content: ""; position: absolute; left: 0.7rem; right: 0.7rem; bottom: 0.1rem; height: 2px; border-radius: 1px; background: var(--cyan);
+  }
+  .panels { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .panel { grid-area: 1 / 1; }
+  .panel[hidden] { display: block; visibility: hidden; }
+  .panel > p { margin: 0.65rem 0 0 0.2rem; color: var(--foam-2); font-size: 0.9rem; }
+  .cmd {
+    position: relative;
+    display: flex; align-items: center; gap: 1rem;
+    min-height: 5.1rem;
+    background: var(--hull);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    padding: 0.75rem 0.75rem 0.75rem 1.1rem;
+    font: 400 0.9rem/1.7 var(--mono);
+    max-width: 100%;
+  }
+  .cmd pre { margin: 0; overflow-x: auto; flex: 1; min-width: 0; font: inherit; }
+  .cmd .p { color: var(--cyan); user-select: none; }
+  .cmd .c { color: var(--foam-3); }
+  .copy {
+    flex: none; position: relative; align-self: flex-start;
+    width: 2.25rem; height: 2.25rem; display: grid; place-items: center; cursor: pointer;
+    color: var(--foam-2); background: rgba(255,255,255,.05);
+    border: 1px solid var(--rule); border-radius: 8px;
+  }
+  .copy:hover { color: var(--foam); border-color: var(--foam-2); }
+  .copy svg { grid-area: 1 / 1; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .copy .i-done { opacity: 0; stroke: var(--cyan); stroke-width: 2; }
+  .copy.done { border-color: var(--cyan); }
+  .copy.done .i-copy { opacity: 0; }
+  .copy.done .i-done { opacity: 1; }
+  .copied {
+    position: absolute; right: 0; bottom: calc(100% + 0.4rem);
+    font: 600 0.75rem/1 var(--body); color: var(--deep); background: var(--cyan);
+    padding: 0.3rem 0.45rem; border-radius: 4px; white-space: nowrap;
+    opacity: 0; transform: translateY(3px); transition: opacity .15s, transform .15s; pointer-events: none;
+  }
+  .copy.done .copied { opacity: 1; transform: none; }
+
+  /* The demo floats on the harbour */
+  .deck { position: relative; margin-top: 4rem; }
+  .sea { position: absolute; left: 50%; width: 100vw; margin-left: -50vw; top: 6rem; height: 14rem; z-index: 0; pointer-events: none; overflow: hidden; }
+  .sea svg { position: absolute; left: 0; width: 200%; height: 100%; }
+  .sea .w1 { animation: drift 26s linear infinite; opacity: .55; }
+  .sea .w2 { animation: drift 38s linear infinite reverse; opacity: .35; top: 1.5rem; }
+  .sea .w3 { animation: drift 52s linear infinite; opacity: .25; top: 3rem; }
+  @keyframes drift { to { transform: translateX(-50%); } }
+  .window {
+    position: relative; z-index: 1;
+    background: var(--t-bg, #161616);
+    border: 1px solid #2c3442;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 40px 100px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.4);
+  }
+  .window-bar {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0.55rem 0.9rem;
+    font: 400 0.78rem/1 var(--mono); color: #7b8494;
+    border-bottom: 1px solid #262b33; background: #1b1e23;
+  }
+  .window-bar i { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: #3a404b; }
+  .window-bar span { margin-left: 0.4rem; white-space: nowrap; }
+  .window-bar .demo-tag { margin-left: 0.75rem; color: var(--deep); background: var(--cyan); padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 700; }
+  .window-bar .live-hint { margin-left: auto; color: var(--cyan); opacity: 0; transition: opacity .2s; }
+  .window:has(.demo.live) .live-hint { opacity: 1; }
+  .window:has(.demo.live) { border-color: #2f6b74; }
+  .window:has(.demo.invite) { animation: invite 2.4s ease-out 2; }
+  @keyframes invite { 0% { box-shadow: 0 0 0 0 rgba(63,224,240,.5), 0 40px 100px rgba(0,0,0,.55); } 70%, 100% { box-shadow: 0 0 0 18px rgba(63,224,240,0), 0 40px 100px rgba(0,0,0,.55); } }
+
+  /* The demo: the inbox, drawn as a terminal draws marina */
+  .demo {
+    --t-bg: #161616; --t-fg: #e8e8e8; --t-white: #f6f6f6; --t-gray: #bdbdbd; --t-dim: #6b6b6b;
+    --t-red: #ff5c7a; --t-cyan: #3fe0f0; --t-yellow: #e9e46c; --t-mag: #ff5fd7; --t-green: #6fe08a;
+    --t-sel: #2e2e2e; --t-border: #9a9a9a;
+    position: relative; height: clamp(30rem, 46vw, 38rem);
+    background: var(--t-bg); color: var(--t-fg);
+    font: 400 13px/1.5 var(--mono);
+    outline: none; cursor: default; overflow: hidden;
+    container: demo / inline-size;
+  }
+  .demo-keys { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; caret-color: transparent; }
+  .demo:has(.demo-keys:focus-visible), .demo:focus-visible { box-shadow: inset 0 0 0 2px var(--cyan); }
+  .demo-screen { position: absolute; inset: 0; padding: 12px 16px 8px; display: flex; flex-direction: column; gap: 0; }
+  .demo b { font-weight: 700; }
+  .demo .red { color: var(--t-red); } .demo .cyan { color: var(--t-cyan); } .demo .yellow { color: var(--t-yellow); }
+  .demo .mag { color: var(--t-mag); } .demo .green { color: var(--t-green); } .demo .gray { color: var(--t-gray); }
+  .demo .dim { color: var(--t-dim); } .demo .white { color: var(--t-white); }
+  .demo .it { font-style: italic; }
+  .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .box { position: relative; border: 1px solid var(--t-border); min-width: 0; min-height: 0; padding: 10px 8px 10px; display: flex; flex-direction: column; }
+  .box-title { position: absolute; top: -0.8em; left: 8px; right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  .box-title span { background: var(--t-bg); padding: 0 1px; }
+  .box-foot { position: absolute; bottom: -0.78em; left: 8px; right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--t-dim); pointer-events: none; }
+  .box-foot span { background: var(--t-bg); padding: 0 1px; }
+  .box-body { flex: 1; min-height: 0; overflow: hidden; }
+  .ln { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-height: 1.5em; }
+  .ln.clip { text-overflow: clip; }
+  .ln.wrap { white-space: pre-wrap; text-overflow: clip; padding-left: 2ch; }
+  .row { display: flex; gap: 1ch; white-space: pre; min-height: 1.5em; cursor: pointer; }
+  .row .bar { width: 1ch; flex: none; color: var(--t-mag); }
+  .row .lbl { flex: none; }
+  .row .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .row .age { flex: none; color: var(--t-dim); padding-right: 1ch; }
+  .row.sel { background: var(--t-sel); }
+  .row.fresh .txt { animation: fresh 1.2s ease-out; }
+  @keyframes fresh { 0% { background: rgba(111,224,138,.25); } 100% { background: transparent; } }
+  .status { flex: none; padding: 8px 2px 0; }
+  .status .ln { min-height: 1.5em; }
+  .reply-box { color: var(--t-white); }
+  .caret { display: inline-block; width: 0.55ch; background: var(--t-white); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  /* a terminal's last row is at the bottom, and so is the screen's */
+  .box-body:has(> .screen) { display: flex; flex-direction: column; }
+  .screen > .ln { flex: none; }
+  .screen.top { justify-content: flex-start; }
+  .row .st { flex: none; width: 10ch; }
+  .screen { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; margin: 2px -8px 0; padding: 4px 8px 0; }
+  .screen .ln.scw { white-space: pre-wrap; text-overflow: clip; padding-left: 2ch; text-indent: -2ch; }
+  .demo .sc-you { color: #9a9a9a; } .demo .sc-ok { color: #4eba65; } .demo .sc-perm { color: #b1b9f9; }
+  .demo .sc-shine { color: #d77757; } .demo .sc-dot { color: #9a9a9a; } .demo .sc-box { color: #5ad4e6; }
+  .demo .sc-bar { color: #fab283; } .demo .sc-warn { color: #f5a742; } .demo .sc-pick { background: #fab283; color: #161616; }
+
+  /* servers view */
+  .tbl { display: grid; grid-template-columns: minmax(9ch, 1.4fr) minmax(9ch, 1.2fr) 8ch 7ch 7ch 5ch minmax(10ch, 1.4fr) minmax(8ch, 1fr); column-gap: 0; }
+  .tbl > div { padding-right: 1ch; }
+  .tbl > div { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-height: 1.5em; }
+  .tbl .th { color: var(--t-cyan); font-weight: 700; }
+  .tr { display: contents; cursor: pointer; }
+  .tr.sel > div { background: var(--t-sel); }
+  .tr.dying > div { color: var(--t-red) !important; }
+  .tr.born > div { animation: fresh 1.2s ease-out; }
+
+  .help { position: absolute; inset: 0; background: rgba(22,22,22,.78); display: grid; place-items: center; z-index: 3; }
+  .help-box { background: var(--t-bg); border: 1px solid var(--t-cyan); padding: 12px 18px; min-width: min(30rem, 92%); max-height: 92%; overflow: auto; }
+  .help-row { display: grid; grid-template-columns: 9ch 1fr; }
+
+  /* Desktop notices, as the watcher sends them */
+  .notes { position: absolute; z-index: 4; top: 12px; right: 14px; width: min(22rem, calc(100% - 28px)); display: grid; gap: 8px; pointer-events: none; }
+  .note {
+    font: 400 12.5px/1.4 var(--body); color: #f2f4f7;
+    background: rgba(48,52,60,.86); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 9px 12px 10px 44px; position: relative;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45);
+    animation: note-in .35s cubic-bezier(.2,.9,.3,1.2);
+  }
+  .note.out { animation: note-out .3s ease-in forwards; }
+  .note::before { content: ""; position: absolute; left: 11px; top: 11px; width: 24px; height: 24px; background: url(mark.svg) center / contain; }
+  .note b { display: block; font-weight: 650; }
+  .note span { color: #c9ced6; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @keyframes note-in { from { transform: translateX(110%); opacity: 0; } }
+  @keyframes note-out { to { transform: translateX(110%); opacity: 0; } }
+  .invite-hint {
+    position: absolute; z-index: 5; left: 50%; bottom: 64px; transform: translateX(-50%);
+    background: var(--t-bg); color: var(--t-fg); border: 1px solid var(--t-cyan); border-radius: 6px;
+    padding: 8px 14px; white-space: nowrap; box-shadow: 0 10px 30px rgba(0,0,0,.5); max-width: calc(100% - 24px);
+  }
+  .invite-hint b { color: var(--t-cyan); }
+  .invite-hint kbd { min-width: 0; height: auto; padding: 0 6px; font-size: 12px; border-width: 1px 1px 2px; border-radius: 4px; display: inline-block; }
+
+  /* Narrow terminals: the list over the detail */
+  @container demo (max-width: 700px) {
+    .panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; }
+    .tbl { grid-template-columns: minmax(8ch, 1.3fr) minmax(8ch, 1fr) 7ch 6ch 7ch; }
+    .tbl .c-up, .tbl .c-via, .tbl .c-br { display: none; }
+    .status .ln:first-child { display: none; }
+  }
+  @media (max-width: 30rem) {
+    .demo { font-size: 11.5px; height: 34rem; }
+    .window-bar > span:first-of-type, .window-bar i { display: none; }
+    .window-bar .demo-tag { margin-left: 0; }
+    .window-bar .live-hint { display: none; }
+    .invite-hint { white-space: normal; text-align: center; width: max-content; }
+    .notes { display: none; }
+  }
+
+  .keystrip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; margin-top: 1.1rem; position: relative; z-index: 1; }
+  .keystrip p { margin: 0; color: var(--foam-2); font-size: 0.95rem; }
+  .keycaps { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .keycaps button {
+    height: 3rem; min-width: 3.1rem; padding: 0 0.6rem; cursor: pointer;
+    display: grid; place-content: center; gap: 0.22rem;
+    font: 600 0.9rem/1 var(--mono); color: var(--foam);
+    background: linear-gradient(#1c2d42, #152438);
+    /* The key's depth is a shadow and a press moves it with a transform,
+       so pressing never changes its size or moves anything around it. */
+    border: 1px solid #2b4260; border-radius: 8px;
+    box-shadow: 0 3px 0 #2b4260; margin-bottom: 3px;
+  }
+  .keycaps button:hover { border-color: var(--cyan); box-shadow: 0 3px 0 var(--cyan); }
+  .keycaps b { font-weight: 600; line-height: 1; }
+  .keycaps i { display: block; font: 500 0.7rem/1 var(--body); color: var(--foam-2); font-style: normal; }
+  .keycaps [data-key="y"] b { color: var(--t-green, #6fe08a); }
+  .keycaps [data-key="n"] b { color: var(--red); }
+  .keycaps button.hit { animation: press .22s ease-out; }
+  @keyframes press { 40% { transform: translateY(2px); box-shadow: 0 1px 0 #2b4260; background: #22385a; } }
+  /* Phones and tablets: the keys become a controller stuck to the bottom of
+     the screen while the demo is on it */
+  @media (max-width: 52rem) {
+    .keystrip {
+      position: sticky; bottom: 0; z-index: 5;
+      margin: 0.75rem -1rem 0; padding: 0.6rem 0.75rem calc(0.6rem + env(safe-area-inset-bottom));
+      background: rgba(8,17,28,.9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid var(--rule);
+    }
+    .keystrip p { display: none; }
+    .keycaps { width: 100%; display: grid; gap: 0.4rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .keycaps button { height: 3.3rem; min-width: 0; padding: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+    .keycaps b { font-size: 1rem; }
+    .keycaps i { font-size: 0.62rem; }
+    .keycaps [data-key="Enter"] b, .keycaps [data-key="Escape"] b { font-size: 0.82rem; }
+  }
+
+  /* Sections */
+  h2 {
+    margin: 0 0 0.9rem;
+    font: 600 clamp(2rem, 4.2vw, 3.2rem)/1.02 var(--display);
+    font-variation-settings: "opsz" 120, "SOFT" 30;
+    letter-spacing: -0.02em;
+  }
+  h2 em { font-style: italic; font-weight: 500; font-variation-settings: "opsz" 120, "SOFT" 100; }
+  h3 { margin: 0 0 0.4rem; font: 650 1.12rem/1.3 var(--body); }
+  section p { color: var(--foam-2); }
+  main code { font: 0.86em var(--mono); color: var(--foam); white-space: nowrap; }
+  kbd {
+    display: inline-grid; place-items: center;
+    min-width: 2.6rem; height: 2.6rem; padding: 0 0.7rem;
+    font: 600 1.05rem/1 var(--mono); color: var(--foam);
+    background: linear-gradient(#1c2d42, #152438);
+    border: 1px solid #2b4260; border-bottom-width: 4px; border-radius: 8px;
+  }
+  .keys { display: flex; gap: 0.4rem; margin-bottom: 1.25rem; }
+  .eyebrow { font: 500 0.8rem/1 var(--mono); color: var(--cyan); letter-spacing: .04em; margin: 0 0 1rem; text-transform: uppercase; }
+
+  section.wrap:not(.hero) { padding-block: 9rem 0; }
+  .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 3rem 5rem; align-items: center; }
+  .split .text p { max-width: 30rem; margin: 0 0 1rem; }
+  .split .text p.small { font-size: 0.92rem; color: var(--foam-3); }
+
+  /* Answer from marina */
+  .prompt-card { background: #121212; border: 1px solid #2a2f37; border-radius: 12px; overflow: hidden; font: 13px/1.6 var(--mono); box-shadow: 0 30px 80px rgba(0,0,0,.4); }
+  .prompt-card .bar { padding: 0.45rem 0.85rem; color: #7b8494; border-bottom: 1px solid #262b33; background: #1b1e23; font-size: 12px; display: flex; justify-content: space-between; gap: 1rem; }
+  .prompt-card pre { margin: 0; padding: 1rem 1.1rem; white-space: pre-wrap; color: #e8e8e8; font: inherit; min-height: 13rem; }
+  .prompt-card .hl { color: #3fe0f0; }
+  .prompt-card .ok { color: #6fe08a; }
+  .prompt-card .warn { color: #e9e46c; }
+  .prompt-card .dim { color: #6b6b6b; }
+  .try { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
+  .try button {
+    cursor: pointer; font: 600 0.88rem/1 var(--body); color: var(--foam-2);
+    background: transparent; border: 1px solid var(--rule); border-radius: 999px; padding: 0.6rem 0.95rem;
+  }
+  .try button:hover { color: var(--foam); border-color: var(--foam-2); }
+  .try button[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+  .try .k { font: 600 0.8em var(--mono); padding: 0.05em 0.4em; margin-right: 0.5em; border: 1px solid currentColor; border-radius: 4px; opacity: .75; }
+
+  /* The harbour: the dev servers, berthed at their ports */
+  .harbour-head { max-width: 50rem; margin-bottom: 2.5rem; }
+  .harbour-head p { margin: 0; }
+  .quay { position: relative; border-radius: 16px; border: 1px solid var(--rule); overflow: hidden;
+    background: linear-gradient(180deg, #0c1826 0%, #0a1522 55%, #0b1b2c 100%); }
+  .berths { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 0 1rem 2.5rem; gap: 0.75rem; }
+  .pier { position: absolute; left: 0; right: 0; top: 0; height: 2.6rem; background: repeating-linear-gradient(90deg, #1a2b40 0 46px, #16263a 46px 48px); border-bottom: 3px solid #233a55; }
+  .berth { position: relative; padding-top: 3.6rem; display: flex; flex-direction: column; align-items: stretch; }
+  .berth .num { position: absolute; top: 0.75rem; left: 0; right: 0; text-align: center; font: 700 0.85rem/1 var(--mono); color: var(--foam-2); z-index: 1; }
+  .berth .rope { position: absolute; top: 2.6rem; left: 50%; width: 2px; height: 1rem; background: repeating-linear-gradient(#8c7a5b 0 3px, #6a5c45 3px 6px); transition: opacity .3s; }
+  .boat {
+    position: relative; background: var(--hull); border: 1px solid var(--rule); border-radius: 10px 10px 22px 22px;
+    padding: 0.8rem 0.75rem 1rem; min-height: 8.5rem;
+    animation: moor 7s ease-in-out infinite; animation-delay: calc(var(--i) * -1.3s);
+    transition: transform .9s cubic-bezier(.5,0,.75,0), opacity .9s, border-color .3s;
+  }
+  @keyframes moor { 50% { transform: translateY(3px) rotate(-0.4deg); } }
+  .boat .proj { font: 650 0.98rem/1.2 var(--body); overflow-wrap: anywhere; }
+  .boat .cmdl { font: 0.8rem/1.4 var(--mono); color: var(--foam-2); margin-top: 0.15rem; }
+  .boat .via { display: inline-block; margin-top: 0.6rem; font: 600 0.72rem/1 var(--mono); padding: 0.3rem 0.4rem; border-radius: 4px; background: rgba(255,95,215,.1); color: #ff8fe3; }
+  .boat .via.docker { background: rgba(255,255,255,.06); color: var(--foam-2); }
+  .boat .flag { display: inline-block; margin-top: 0.5rem; font: 700 0.7rem/1 var(--mono); padding: 0.3rem 0.4rem; border-radius: 4px; }
+  .boat.heavy { border-color: rgba(255,92,122,.55); }
+  .boat.heavy .flag { background: rgba(255,92,122,.15); color: var(--red); }
+  .berth.adrift .rope { opacity: 0; }
+  .berth.adrift .boat { border-style: dashed; border-color: #3a5170; animation: adrift 5s ease-in-out infinite; transform-origin: 50% 0; }
+  .berth.adrift .via, .berth.adrift .flag { background: rgba(255,255,255,.06); color: var(--foam-2); }
+  @keyframes adrift { 0%, 100% { transform: translate(4px, 14px) rotate(4deg); } 50% { transform: translate(-3px, 20px) rotate(-3deg); } }
+  .berth.gone .boat { transform: translate(0, 140%) rotate(8deg) !important; opacity: 0; animation: none; }
+  .berth.gone .rope { opacity: 0; }
+  .berth .empty { position: absolute; left: 0; right: 0; top: 5.5rem; text-align: center; font: 0.75rem var(--mono); color: var(--foam-3); opacity: 0; transition: opacity .5s .6s; }
+  .berth.gone .empty { opacity: 1; }
+  .berth.hit .boat { border-color: var(--cyan); box-shadow: 0 0 0 4px rgba(63,224,240,.14); }
+  .harbour-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 1rem; border-top: 1px solid var(--rule); }
+  .run button {
+    cursor: pointer; font: 500 0.85rem/1.3 var(--mono); color: var(--foam);
+    background: rgba(255,255,255,.03); border: 1px solid var(--rule); border-radius: 8px; padding: 0.55rem 0.75rem;
+  }
+  .run button::before { content: "$ "; color: var(--cyan); }
+  .run button:hover { border-color: var(--foam-2); }
+  .run button.reset { margin-left: auto; color: var(--foam-3); font-family: var(--body); border-color: transparent; background: none; }
+  .run button.reset::before { content: "↺ "; color: inherit; }
+  .harbour-ctl pre { flex-basis: 100%; margin: 0.5rem 0 0; padding: 0.9rem 1rem; border-radius: 8px; font: 0.8rem/1.7 var(--mono); color: var(--foam-2); white-space: pre; overflow: auto; min-height: 8rem; max-height: 14rem; background: #08111b; }
+  .harbour-ctl pre .p { color: var(--cyan); }
+  .harbour-ctl pre .o { color: var(--foam); }
+  .harbour-ctl pre .r { color: var(--red); }
+
+  /* The rest, briefly */
+  .more-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem 2.5rem; margin-top: 2.25rem; }
+  .more-grid > div { border-top: 1px solid var(--rule); padding-top: 1rem; }
+  .more-grid p { margin: 0; font-size: 0.96rem; }
+
+  /* Get started */
+  .start { text-align: center; padding-bottom: 7rem !important; }
+  .start h2 { margin-bottom: 1.75rem; }
+  .start .cmd { max-width: 34rem; margin: 0 auto; text-align: left; }
+  .start .cmd .c { color: var(--foam-3); }
+  .start p { max-width: 34rem; margin: 1.5rem auto 0; font-size: 0.95rem; }
+
+  body > footer { padding-block: 2.5rem 3rem; border-top: 1px solid var(--rule); color: var(--foam-2); font-size: 0.92rem; }
+  body > footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; }
+  body > footer p { margin: 0; }
+
+  @media (max-width: 60rem) {
+    .berths { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 0; }
+    .pier { display: none; }
+    .berth { padding-top: 2.4rem; }
+    .berth .num { top: 0.8rem; }
+    .berth .rope { top: 1.6rem; height: 0.8rem; }
+    .more-grid { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 52rem) {
+    .split { grid-template-columns: 1fr; gap: 2rem; }
+    section.wrap:not(.hero) { padding-top: 5.5rem; }
+    .light { width: 34rem; height: 34rem; right: -14rem; top: -9rem; }
+  }
+  @media (max-width: 34rem) {
+    .top nav a.hide-sm { display: none; }
+    .cmd { font-size: 0.78rem; gap: 0.6rem; padding-left: 0.9rem; }
+    .berths { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .more-grid { grid-template-columns: 1fr; }
+    .run button.reset { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .light::before, .light::after, .sea svg, .boat, .berth.adrift .boat { animation: none !important; }
+    .keycaps button.hit, .note { animation: none !important; }
+    .window:has(.demo.invite) { animation: none; outline: 2px solid var(--cyan); }
+  }
+</style>
+</head>
+<body>
+
+<header class="wrap top">
+  <a class="brand" href="/"><img src="mark.svg" alt="">marina</a>
+  <nav aria-label="Site">
+    <a class="hide-sm" href="#install">Install</a>
+    <a class="hide-sm" href="https://github.com/danfry1/marina#usage">Docs</a>
+    <a href="https://github.com/danfry1/marina">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="wrap hero">
+    <div class="light" aria-hidden="true"></div>
+    <p class="kicker"><span><i style="background:var(--red)"></i>Claude Code</span><span><i style="background:var(--cyan)"></i>Codex</span><span><i style="background:var(--amber)"></i>opencode</span></p>
+    <h1>One inbox for all your <em>agents.</em></h1>
+    <p class="lede">See which coding agents are done and what they did, pick up where they left off, and keep track of the dev servers they leave running.</p>
+    <div class="installer" id="install">
+      <div class="tabs" role="tablist" aria-label="Install with">
+        <button role="tab" id="t-brew" aria-controls="p-brew" aria-selected="true">Homebrew</button>
+        <button role="tab" id="t-cargo" aria-controls="p-cargo" aria-selected="false" tabindex="-1">Cargo</button>
+        <button role="tab" id="t-nix" aria-controls="p-nix" aria-selected="false" tabindex="-1">Nix</button>
+        <button role="tab" id="t-bin" aria-controls="p-bin" aria-selected="false" tabindex="-1">Binary</button>
+      </div>
+      <div class="panels">
+        <div class="panel" role="tabpanel" id="p-brew" aria-labelledby="t-brew">
+          <div class="cmd"><pre><span class="p" aria-hidden="true">$ </span>brew install danfry1/tap/marina
+<span class="p" aria-hidden="true">$ </span>marina demo</pre><button class="copy" type="button" aria-label="Copy"><svg class="i-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="i-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span class="copied" aria-hidden="true">Copied</span></button></div>
+          <p>macOS and Linux. <code>marina demo</code> runs the inbox on made-up sessions and touches nothing real.</p>
+        </div>
+        <div class="panel" role="tabpanel" id="p-cargo" aria-labelledby="t-cargo" hidden>
+          <div class="cmd"><pre><span class="p" aria-hidden="true">$ </span>cargo install marina-tui</pre><button class="copy" type="button" aria-label="Copy"><svg class="i-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="i-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span class="copied" aria-hidden="true">Copied</span></button></div>
+          <p>The crate is <code>marina-tui</code>; the command it installs is <code>marina</code>.</p>
+        </div>
+        <div class="panel" role="tabpanel" id="p-nix" aria-labelledby="t-nix" hidden>
+          <div class="cmd"><pre><span class="p" aria-hidden="true">$ </span>nix profile install github:danfry1/marina</pre><button class="copy" type="button" aria-label="Copy"><svg class="i-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="i-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span class="copied" aria-hidden="true">Copied</span></button></div>
+          <p>Flakes. To try it without installing: <code>nix run github:danfry1/marina</code></p>
+        </div>
+        <div class="panel" role="tabpanel" id="p-bin" aria-labelledby="t-bin" hidden>
+          <div class="cmd"><pre><span class="p" aria-hidden="true">$ </span>curl -L https://github.com/danfry1/marina/releases/latest/download/marina-aarch64-apple-darwin.tar.gz | tar xz</pre><button class="copy" type="button" aria-label="Copy"><svg class="i-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="i-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span class="copied" aria-hidden="true">Copied</span></button></div>
+          <p>Apple silicon shown. <a href="https://github.com/danfry1/marina/releases/latest">Releases</a> also have Intel macOS and x64 Linux builds.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="deck">
+      <div class="sea" aria-hidden="true">
+        <svg class="w1" viewBox="0 0 2400 200" preserveAspectRatio="none"><path d="M0 60 Q 150 30 300 60 T 600 60 T 900 60 T 1200 60 T 1500 60 T 1800 60 T 2100 60 T 2400 60 V200 H0Z" fill="#0f2236"/></svg>
+        <svg class="w2" viewBox="0 0 2400 200" preserveAspectRatio="none"><path d="M0 70 Q 200 40 400 70 T 800 70 T 1200 70 T 1600 70 T 2000 70 T 2400 70 V200 H0Z" fill="#12293f"/></svg>
+        <svg class="w3" viewBox="0 0 2400 200" preserveAspectRatio="none"><path d="M0 80 Q 100 62 200 80 T 400 80 T 600 80 T 800 80 T 1000 80 T 1200 80 T 1400 80 T 1600 80 T 1800 80 T 2000 80 T 2200 80 T 2400 80 V200 H0Z" fill="#16314b"/></svg>
+      </div>
+      <div class="window">
+        <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>~ marina demo</span><span class="demo-tag">live demo, try the keys</span><span class="live-hint">keys go to marina</span></div>
+        <div id="demo" class="demo" tabindex="0" role="application" aria-label="marina demo: click, then use j and k to move, r to reply, 1 to 4 for quick replies, p to switch screen and conversation, and a for the servers view">
+          <textarea id="demo-keys" class="demo-keys" tabindex="-1" aria-label="marina demo keys" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+          <div id="demo-screen" class="demo-screen"></div>
+          <div id="demo-notes" class="notes"></div>
+        </div>
+      </div>
+      <div class="keystrip">
+        <p>Click the terminal and type, or tap the keys.</p>
+        <div class="keycaps">
+          <button type="button" data-key="j"><b>j</b><i>down</i></button>
+          <button type="button" data-key="k"><b>k</b><i>up</i></button>
+          <button type="button" data-key="r"><b>r</b><i>reply</i></button>
+          <button type="button" data-key="1"><b>1</b><i>commit it</i></button>
+          <button type="button" data-key="Enter"><b>Enter</b><i>send · jump</i></button>
+          <button type="button" data-key="p"><b>p</b><i>screen</i></button>
+          <button type="button" data-key="a"><b>a</b><i>servers</i></button>
+          <button type="button" data-key="?"><b>?</b><i>keys</i></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap split" aria-labelledby="answer-title">
+    <div class="text">
+      <h2 id="answer-title">Come back to <em>what finished.</em></h2>
+      <p>With agents on auto, the inbox is mostly <em>your turn</em>: sessions that finished while you were elsewhere, each on its own live screen.</p>
+      <p>Reply from the list. <code>r</code> types anything; <code>1</code>–<code>9</code> send the replies you use all day, like <em>commit it</em>. It's back to work before you'd have found its window.</p>
+      <p class="small">Types into herdr, tmux, Zellij, iTerm2, WezTerm and kitty. Anywhere else, Enter jumps to the session. Still approving by hand? <code>y</code> and <code>n</code> answer its dialog.</p>
+    </div>
+    <div>
+      <div class="prompt-card">
+        <div class="bar"><span>tmux · claude · checkout</span><span id="pc-state">your turn</span></div>
+        <pre id="pc-screen"></pre>
+      </div>
+      <div class="try" role="group" aria-label="Quick replies">
+        <button type="button" data-pc="commit" aria-pressed="false"><span class="k">1</span>commit it</button>
+        <button type="button" data-pc="push" aria-pressed="false"><span class="k">2</span>push it</button>
+        <button type="button" data-pc="test" aria-pressed="false"><span class="k">3</span>run the tests</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="harbour-title">
+    <div class="harbour-head">
+      <h2 id="harbour-title">Every port, and <em>who's berthed there.</em></h2>
+      <p>Every dev server shows who started it. marina flags the ones a finished session left behind and the ones running away with your CPU, and kills them with one key.</p>
+    </div>
+    <div class="quay">
+      <div class="berths" id="berths">
+        <div class="pier" aria-hidden="true"></div>
+      </div>
+      <div class="harbour-ctl run">
+        <button type="button" data-run="ls">marina ls</button>
+        <button type="button" data-run="orphaned">marina kill --orphaned</button>
+        <button type="button" data-run="free">marina free 6006</button>
+        <button type="button" class="reset" data-run="reset">Reset</button>
+        <pre id="harbour-out" aria-live="polite"></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="more-title">
+    <h2 id="more-title">And the small things.</h2>
+    <div class="more-grid">
+      <div><h3>Notices</h3><p>A desktop notification when a session finishes or needs you, even with marina closed.</p></div>
+      <div><h3>Resume anything</h3><p>Sessions that ended in the last two days are one <code>Enter</code> away.</p></div>
+      <div><h3>A port per worktree</h3><p><code>marina port</code> gives each worktree its own port, so parallel agents stop fighting over <code>:3000</code>.</p></div>
+      <div><h3>A daily digest</h3><p><code>marina digest</code> sums up what your agents did today, project by project.</p></div>
+    </div>
+  </section>
+
+  <section class="wrap start" id="start" aria-labelledby="start-title">
+    <h2 id="start-title">Try it in a minute.</h2>
+    <div class="cmd"><pre><span class="p" aria-hidden="true">$ </span>brew install danfry1/tap/marina
+<span class="p" aria-hidden="true">$ </span>marina demo            <span class="c"># made-up sessions</span>
+<span class="p" aria-hidden="true">$ </span>marina hooks --install <span class="c"># then the real thing</span></pre><button class="copy" type="button" aria-label="Copy"><svg class="i-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><svg class="i-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span class="copied" aria-hidden="true">Copied</span></button></div>
+    <p>macOS and Linux. No network code, no telemetry, no accounts: everything stays on your machine.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Free and open source under the <a href="https://github.com/danfry1/marina/blob/main/LICENSE">Apache-2.0</a> licence. Made by <a href="https://danfry.dev">Dan Fry</a>.</p>
+    <p>Not affiliated with Anthropic, OpenAI or opencode.</p>
+  </div>
+</footer>
+
+<p id="copy-status" class="sr-only" aria-live="polite"></p>
+<script src="site.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>

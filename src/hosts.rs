@@ -897,12 +897,22 @@ pub fn read_screen(host: &HostInfo, lines: usize) -> Option<Vec<String>> {
 
 /// [`read_screen`], saying why when it can't.
 pub fn read_screen_or_why(host: &HostInfo, lines: usize) -> Result<Vec<String>, String> {
+    read_rows(host, lines, false)
+}
+
+/// [`read_screen_or_why`] with the colours and styles it was drawn in, as
+/// SGR escapes, where the host can give them (herdr, tmux, WezTerm,
+/// kitty); the others' rows come back plain.
+pub fn read_screen_styled(host: &HostInfo, lines: usize) -> Result<Vec<String>, String> {
+    read_rows(host, lines, true)
+}
+
+fn read_rows(host: &HostInfo, lines: usize, styled: bool) -> Result<Vec<String>, String> {
     let n = lines.to_string();
     let failed = || format!("couldn't read the {}", host.describe());
     let text = match host.kind {
-        HostKind::Herdr => run(
-            "herdr",
-            &[
+        HostKind::Herdr => {
+            let mut args = vec![
                 "agent",
                 "read",
                 &host.target,
@@ -910,17 +920,25 @@ pub fn read_screen_or_why(host: &HostInfo, lines: usize) -> Result<Vec<String>, 
                 "visible",
                 "--lines",
                 &n,
-            ],
-        )
-        .ok_or_else(failed)?,
+            ];
+            if styled {
+                args.extend(["--format", "ansi"]);
+            }
+            run("herdr", &args).ok_or_else(failed)?
+        }
         HostKind::Tmux => {
-            run("tmux", &["capture-pane", "-p", "-t", &host.target]).ok_or_else(failed)?
+            let e = if styled { "-ep" } else { "-p" };
+            run("tmux", &["capture-pane", e, "-t", &host.target]).ok_or_else(failed)?
         }
         HostKind::ITerm => iterm_read(&host.target)?,
         HostKind::WezTerm => {
             let id = wez_pane_of(&host.target)
                 .ok_or_else(|| format!("no {} any more", host.describe()))?;
-            run("wezterm", &["cli", "get-text", "--pane-id", &id]).ok_or_else(failed)?
+            let mut args = vec!["cli", "get-text", "--pane-id", &id];
+            if styled {
+                args.push("--escapes");
+            }
+            run("wezterm", &args).ok_or_else(failed)?
         }
         HostKind::Zellij => {
             let (s, p) = two(&host.target);
@@ -933,7 +951,11 @@ pub fn read_screen_or_why(host: &HostInfo, lines: usize) -> Result<Vec<String>, 
         HostKind::Kitty => {
             let (w, sock) = two(&host.target);
             let m = format!("id:{w}");
-            kitten(sock, &["get-text", "--match", &m]).ok_or_else(|| {
+            let mut args = vec!["get-text", "--match", &m];
+            if styled {
+                args.push("--ansi");
+            }
+            kitten(sock, &args).ok_or_else(|| {
                 "couldn't read the kitty window — is allow_remote_control on?".to_string()
             })?
         }
@@ -944,7 +966,11 @@ pub fn read_screen_or_why(host: &HostInfo, lines: usize) -> Result<Vec<String>, 
         }
     };
     let mut rows: Vec<String> = text.lines().map(|l| l.trim_end().to_string()).collect();
-    while rows.last().is_some_and(|l| l.is_empty()) {
+    // a styled row of nothing but escapes is as empty as a blank one
+    while rows
+        .last()
+        .is_some_and(|l| crate::ui::strip_escapes(l).trim().is_empty())
+    {
         rows.pop();
     }
     let skip = rows.len().saturating_sub(lines);
