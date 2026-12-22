@@ -84,7 +84,7 @@ fn verified(pid_starts: &[PidStart]) -> Vec<u32> {
 /// Current start_time per pid. Missing = not running.
 fn start_times(pids: &[u32]) -> HashMap<u32, u64> {
     let wanted: Vec<Pid> = pids.iter().map(|&p| Pid::from_u32(p)).collect();
-    let mut sys = System::new();
+    let mut sys = System::new().expect("this platform has no process list");
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&wanted),
         true,

@@ -80,7 +80,7 @@ pub struct SysinfoProcs {
 impl SysinfoProcs {
     pub fn new() -> Self {
         let mut s = SysinfoProcs {
-            sys: System::new(),
+            sys: System::new().expect("this platform has no process list"),
             map: HashMap::new(),
         };
         s.refresh(); // baseline so the first CPU delta is meaningful
