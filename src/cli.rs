@@ -1073,7 +1073,7 @@ fn holders(port: u16) -> Vec<Holder> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
     let pids = listener_pids(port).unwrap_or_default();
     let wanted: Vec<Pid> = pids.iter().map(|&p| Pid::from_u32(p)).collect();
-    let mut sys = System::new();
+    let mut sys = System::new().expect("this platform has no process list");
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&wanted),
         true,
