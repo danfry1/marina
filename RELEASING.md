@@ -14,12 +14,17 @@ git push origin vX.Y.Z
 
 The tag runs `.github/workflows/release.yml`:
 
-- `release` builds each target and attaches the archives to a GitHub Release.
+- `verify-crate` checks the tag matches `Cargo.toml` and is on `main`, then
+  compiles the package. Nothing else starts until it passes.
+- `build` builds each target.
+- `release` signs build provenance for the archives and creates the GitHub
+  Release with the archives and `SHA256SUMS`.
 - `publish-crate` publishes `marina-tui` to crates.io through Trusted
   Publishing (OIDC; no stored token).
 - `homebrew-formula` opens the Homebrew tap pull request (below).
-- `attest` signs build provenance for the release assets and publishes
-  `SHA256SUMS`.
+
+Releases are immutable: once published, the tag and its files cannot change. Fix
+a bad release with a new patch version.
 
 ## Publish the Homebrew bottles
 
@@ -45,7 +50,7 @@ publish.
 
 ## Check the release
 
-- The workflow run is green, including `attest` (signed build provenance for
+- The workflow run is green, including `release` (signed build provenance for
   every release asset): `gh attestation verify <file> --repo danfry1/marina`.
 - `brew update && brew upgrade marina` pours a bottle (`brew info marina` shows the
   new version).

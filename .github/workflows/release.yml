@@ -9,11 +9,34 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  # Everything else waits for this job. It compiles the exact package that will go
+  # to crates.io, with a read-only token, so the publishing job never has to run
+  # dependency code next to its credentials.
+  verify-crate:
+    name: Verify the tag and the crate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, to check the tagged commit is on main.
+          fetch-depth: 0
+      - name: Check the tag matches Cargo.toml and is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(cargo pkgid | sed -E 's/.*[#@]//')
+          test "v${version}" = "$TAG" || { echo "::error::Cargo.toml version ${version} does not match tag ${TAG}"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Tag ${TAG} is not on main"; exit 1; }
+      - run: cargo package --locked
+
+  build:
     name: ${{ matrix.target }}
-    permissions:
-      contents: write # create the GitHub Release + upload binaries
+    needs: verify-crate
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -34,16 +57,56 @@ jobs:
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package
         run: tar -C "target/${{ matrix.target }}/release" -czf "marina-${{ matrix.target }}.tar.gz" marina
-      - name: Attach to release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          files: marina-${{ matrix.target }}.tar.gz
+          name: release-${{ matrix.target }}
+          path: marina-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  # Attests the archives, then creates the release with all of them attached. gh
+  # uploads to a draft and publishes it last, which immutable releases require:
+  # nothing can be added to a release once it is public.
+  # Verify a download with: gh attestation verify <file> --repo "$GITHUB_REPOSITORY"
+  release:
+    name: Attest and release
+    needs: [verify-crate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation (Sigstore)
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+
+      - name: Checksum the archives
+        working-directory: assets
+        run: |
+          set -euo pipefail
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: assets/SHA256SUMS
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "" assets/*
 
   # Token-less crates.io publish via Trusted Publishing (OIDC). Requires a
   # trusted publisher configured on crates.io for danfry1/marina + release.yml.
   publish-crate:
     name: crates.io
+    needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write # mint the short-lived OIDC token; no stored secret
@@ -53,43 +116,9 @@ jobs:
           persist-credentials: false
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
         id: auth
-      - run: cargo publish --locked
+      - run: cargo publish --locked --no-verify # verify-crate compiled this package; nothing compiles here
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-
-  # Runs after every asset is on the release, in the same run that built them, and
-  # signs build provenance for the published files. Kept separate from the build and
-  # tap/bucket jobs so a problem here cannot fail or block an otherwise good release.
-  # Verify a download with: gh attestation verify <file> --repo "$GITHUB_REPOSITORY"
-  attest:
-    name: Attest build provenance
-    needs: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write # upload SHA256SUMS to the release
-      id-token: write # sign the attestation (Sigstore)
-      attestations: write # store the attestation
-    steps:
-      - name: Download release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          mkdir assets
-          cd assets
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
-          rm -f -- *.sha256 checksums.txt SHA256SUMS
-          sha256sum -- * > SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
-          sha256sum -- $(ls | grep -vx SHA256SUMS) > "$RUNNER_TEMP/subjects.txt"
-          test -s "$RUNNER_TEMP/subjects.txt"
-          cat "$RUNNER_TEMP/subjects.txt"
-
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-checksums: ${{ runner.temp }}/subjects.txt
 
   # Open a pull request on danfry1/homebrew-tap that points marina.rb at this
   # tag's source archive. The tap's CI builds and tests bottles on that pull
@@ -111,6 +140,8 @@ jobs:
           private-key: ${{ secrets.TAP_BUMP_APP_PRIVATE_KEY }}
           owner: danfry1
           repositories: homebrew-tap
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Check out the tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
